@@ -52,7 +52,7 @@ def main() -> None:
             "textSize": 13.0,
             "viewOptionsVersion": 1,
         }
-        d["Install HoloDisc.app"]["Iloc"] = (426, 174)
+        d["Double-click to install.app"]["Iloc"] = (426, 174)
 
     print(f"Wrote Finder DMG layout to {ds_store_path}")
 

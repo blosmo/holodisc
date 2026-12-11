@@ -243,7 +243,7 @@ INSTALLER_BIN_DIR="$(cd "$ROOT_DIR" && swift build -c release --show-bin-path)"
 INSTALLER_BIN="$INSTALLER_BIN_DIR/HoloDiscInstaller"
 BUILD_NUM="$(/usr/bin/plutil -extract CFBundleVersion raw "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "1")"
 
-INSTALLER_BUNDLE="$WORK_DIR/Install HoloDisc.app"
+INSTALLER_BUNDLE="$WORK_DIR/Double-click to install.app"
 mkdir -p "$INSTALLER_BUNDLE/Contents/MacOS" "$INSTALLER_BUNDLE/Contents/Resources"
 cp "$INSTALLER_BIN" "$INSTALLER_BUNDLE/Contents/MacOS/InstallHoloDisc"
 chmod +x "$INSTALLER_BUNDLE/Contents/MacOS/InstallHoloDisc"
@@ -308,7 +308,7 @@ fi
 echo "▸ Building double-click installer DMG $DMG_NAME"
 DMG_STAGING="$WORK_DIR/dmg-staging"
 mkdir -p "$DMG_STAGING"
-ditto "$INSTALLER_BUNDLE" "$DMG_STAGING/Install HoloDisc.app"
+ditto "$INSTALLER_BUNDLE" "$DMG_STAGING/Double-click to install.app"
 rm -f "$DMG_PATH" "$DMG_ALIAS_PATH"
 
 BG_SRC="$ROOT_DIR/script/dmg-background@2x.png"
