@@ -8,6 +8,7 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
     case benchDefault
     case bdWideStereo
     case bdTurntable360
+    case bdNearAxis360
     case dvdStereo
 
     public var id: String { rawValue }
@@ -17,6 +18,7 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
         case .benchDefault: "Studio Bench"
         case .bdWideStereo: "BD Wide Stereo (0.32 µm)"
         case .bdTurntable360: "BD 360° Turntable (0.32 µm)"
+        case .bdNearAxis360: "BD Near-Axis 360° (0.32 µm)"
         case .dvdStereo: "DVD-R Stereo (0.74 µm)"
         }
     }
@@ -26,6 +28,7 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
         case .benchDefault: "Studio"
         case .bdWideStereo: "BD Stereo"
         case .bdTurntable360: "BD 360°"
+        case .bdNearAxis360: "Near-Axis"
         case .dvdStereo: "DVD Stereo"
         }
     }
@@ -35,6 +38,7 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
         case .benchDefault: "view.3d"
         case .bdWideStereo: "eye"
         case .bdTurntable360: "arrow.triangle.2.circlepath.circle"
+        case .bdNearAxis360: "rays"
         case .dvdStereo: "opticaldisc"
         }
     }
@@ -43,11 +47,13 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
     public var viewingGuide: String {
         switch self {
         case .benchDefault:
-            "Hold a point flashlight at ~35° elevation and tilt the disc gently."
+            "Hold a point flashlight at ~35° elevation, or close to your head/disc axis to widen the bright sweet spot, and tilt gently."
         case .bdWideStereo:
             "Place a point light to the right (3:00) at 28° elevation (~62° from normal) and view from directly overhead (0°). Illuminates the 12:00/6:00 bowtie across a 48° stereo sweep."
         case .bdTurntable360:
             "Place a point light on the left (9:00) at 21° elevation and look from 6:00 at 34° elevation while spinning 360° (~73% continuous visibility)."
+        case .bdNearAxis360:
+            "Hold a phone LED or overhead pin LED close to the disc's rotation axis (~12° from normal) to widen the bright sweet spot; spinning on a motorized turntable sweeps the visible window around the full 360° disc (binocular 3D stereo peaks at 12:00/6:00)."
         case .dvdStereo:
             "Place a point light to the right (3:00) at 59° elevation (~31° from normal) and view from overhead across a 34° stereo sweep."
         }
@@ -63,7 +69,7 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
         switch self {
         case .bdWideStereo: 30
         case .dvdStereo: 24
-        case .benchDefault, .bdTurntable360: 0
+        case .benchDefault, .bdTurntable360, .bdNearAxis360: 0
         }
     }
 
@@ -93,6 +99,15 @@ public enum ViewingConfigurationPreset: String, CaseIterable, Identifiable, Coda
             settings.cameraDistanceMm = 161
             settings.lightAzimuthDeg = 178
             settings.lightElevationDeg = 20.8
+            settings.tiltDeg = 0
+        case .bdNearAxis360:
+            // Small angle between overhead pin-LED and disc rotation axis (~12° off normal -> 78° elevation)
+            // widens the bright viewing sweet spot and sweeps the visible window around 360° when spun.
+            settings.cameraYawDeg = -90
+            settings.cameraPitchDeg = 78
+            settings.cameraDistanceMm = 260
+            settings.lightAzimuthDeg = 0
+            settings.lightElevationDeg = 78
             settings.tiltDeg = 0
         case .dvdStereo:
             // Light (+139, -1, +230) mm -> azimuth ~0° (3:00), elevation ~58.8° (+31.2° from normal).

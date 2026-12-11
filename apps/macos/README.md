@@ -70,7 +70,7 @@ Physical burning is optional — every design, Metal preview, `.iso` export, and
 |---|---|---|
 | **USB BD-R Drive** | LG `BU40N`, `WP50NB40`, `BP71N`, Pioneer `BDR-XD08` | Standard MMC-5 USB BD-R writers supporting raw track-at-once streaming |
 | **Disc Media** | 25 GB single-layer BD-R (`CMCMAG BA5`, `VERBATIM`, `RITEK`) | Must be blank with zero spare areas (`NWA = 0`, 12,219,392 sectors) |
-| **Viewing Light** | Single point light (phone flashlight or overhead LED spotlight) | Reveals crisp 3D binocular depth and full rainbow dispersion |
+| **Viewing Light** | Single point light (phone flashlight held near your head/disc axis, or overhead pin LED) | Widens the bright sweet spot and reveals crisp 3D binocular depth; pair with a motorized turntable + near-axis pin LED for 360° rotating-window display |
 
 ---
 

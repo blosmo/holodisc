@@ -1423,18 +1423,18 @@ public struct DiscProject: Sendable, Hashable {
         if renderStyle == .stereoParallax3D && animation.mode == .static3D {
             switch stereoViewPreset {
             case .continuousFullBand8:
-                return "Hold straight on at ~35 cm with a single white light ~40° to the side, or rock smoothly across 11°–50° under any point light."
+                return "Hold straight on at ~35 cm with a single white LED ~40° to the side, or bring a phone LED closer to your head/disc axis to widen the bright sweet spot across 11°–50°."
             case .ultraBrightPair:
                 return "Hold the disc straight on at ~35 cm with a single compact white light ~40° to the left."
             case .balancedStereo4:
-                return "Hold straight on at ~35 cm under a bright point LED and tilt gently left/right for 4-view parallax."
+                return "Hold straight on at ~35 cm under a bright point LED (close to the disc axis for a wider sweet spot) and tilt gently left/right for 4-view parallax."
             case .narrowband8:
                 return "Illuminate with a 532 nm narrowband light source at ~35 cm and rock gently for 8-view light-field depth."
             case nil:
-                return "Shine a single point light (phone flashlight or bright LED) onto the data side and tilt gently left/right."
+                return "Shine a single point light (phone flashlight held near your head/disc axis) onto the data side and tilt gently left/right."
             }
         }
-        return "Shine a single point light (phone flashlight or bright LED) onto the data side and tilt slowly."
+        return "Shine a single point light (phone flashlight held near your head/disc axis) onto the data side and tilt slowly."
     }
 
     /// Concise 1-line summary of the active hologram style for pre-flight displays.

@@ -4,10 +4,10 @@ pub mod project;
 pub mod spti;
 
 use std::collections::HashMap;
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, State};
 
@@ -15,6 +15,8 @@ use burner::{BurnProgress, BurnSession, DiscProbe};
 use mmc::BurnSpeed;
 use project::{load_project, save_project, HoloDiscProject};
 use spti::{list_available_drives, open_transport, OpticalDrive};
+
+static TEMP_ISO_SEQ: AtomicU64 = AtomicU64::new(1);
 
 struct AppState {
     cancel_burn: Arc<AtomicBool>,
@@ -51,27 +53,36 @@ async fn burn_iso_file(
     iso_path: String,
     speed: BurnSpeed,
     eject_after: bool,
+    delete_iso_after: Option<bool>,
 ) -> Result<BurnProgress, String> {
     state.cancel_burn.store(false, Ordering::Relaxed);
     let cancel_flag = state.cancel_burn.clone();
-    let path = PathBuf::from(iso_path);
+    let path = PathBuf::from(&iso_path);
+    let cleanup = delete_iso_after.unwrap_or(false);
 
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let mut transport = open_transport(&drive_id)?;
         let mut session = BurnSession::new(transport.as_mut());
-        session.burn_iso_path(&path, speed, eject_after, Some(&cancel_flag), |progress| {
+        let outcome = session.burn_iso_path(&path, speed, eject_after, Some(&cancel_flag), |progress| {
             let _ = app.emit("burn-progress", &progress);
-        })
+        });
+        if cleanup {
+            let _ = fs::remove_file(&path);
+        }
+        outcome
     })
     .await
-    .map_err(|e| format!("Burn worker panicked: {e}"))?
+    .map_err(|e| format!("Burn worker panicked: {e}"))?;
+
+    result
 }
 
 #[tauri::command]
 fn create_iso_stream(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let target = if path.is_empty() {
+        let seq = TEMP_ISO_SEQ.fetch_add(1, Ordering::Relaxed);
         std::env::temp_dir()
-            .join(format!("holodisc-burn-{}.iso", std::process::id()))
+            .join(format!("holodisc-burn-{}-{seq}.iso", std::process::id()))
             .display()
             .to_string()
     } else {
@@ -106,6 +117,55 @@ fn write_iso_chunk(
         .ok_or_else(|| format!("ISO stream not open for '{path}'"))?;
     file.write_all(&bytes)
         .map_err(|e| format!("Failed writing ISO chunk: {e}"))
+}
+
+fn decode_header_path(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Fast zero-copy binary IPC chunk writer (`ArrayBuffer`/`Uint8Array` body via `tauri::ipc::Request`).
+#[tauri::command]
+fn write_iso_chunk_raw(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let raw_path = request
+        .headers()
+        .get("x-iso-path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "Missing x-iso-path header".to_string())?;
+    let path = decode_header_path(raw_path);
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(raw) => raw.as_slice(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("Expected raw binary body for write_iso_chunk_raw".to_string())
+        }
+    };
+    let mut guard = state
+        .open_iso_files
+        .lock()
+        .map_err(|_| "ISO handle lock poisoned".to_string())?;
+    let file = guard
+        .get_mut(&path)
+        .ok_or_else(|| format!("ISO stream not open for '{path}'"))?;
+    file.write_all(bytes)
+        .map_err(|e| format!("Failed writing raw ISO chunk: {e}"))
 }
 
 #[tauri::command]
@@ -147,6 +207,7 @@ pub fn run() {
             burn_iso_file,
             create_iso_stream,
             write_iso_chunk,
+            write_iso_chunk_raw,
             close_iso_stream,
             load_holodisc_project,
             save_holodisc_project,

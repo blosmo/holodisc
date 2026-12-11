@@ -318,6 +318,12 @@ struct MultiAgentReviewTests {
         ViewingConfigurationPreset.bdTurntable360.apply(to: &turntable)
         #expect(abs(turntable.lightAzimuthDeg - 178) < 1)
         #expect(!ViewingConfigurationPreset.bdTurntable360.showsBowtieGuide)
+
+        var nearAxis = DiscRenderSettings()
+        ViewingConfigurationPreset.bdNearAxis360.apply(to: &nearAxis)
+        #expect(nearAxis.lightElevationDeg >= 75)
+        #expect(!ViewingConfigurationPreset.bdNearAxis360.showsBowtieGuide)
+        #expect(ViewingConfigurationPreset.bdNearAxis360.viewingGuide.contains("rotation axis"))
     }
 
     @Test("GaussianSplatImporter loads 3DGS .ply and .splat files into printable hologram meshes")

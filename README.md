@@ -94,7 +94,12 @@ Build `.msi` and `.exe` (NSIS) installers with `npm run tauri build`. See [apps/
 
 1. **USB Blu-ray or DVD writer** (e.g., Buffalo `BRXL-PUS6U3-BK/N`, LG `BU40N` / `BP71N`)
 2. **25 GB single-layer BD-R HTL discs** for sharpest jet-black dark field and full 3D stereo depth (never LTH organic-dye, dual-layer BD-R DL, or BD-RE), or **4.7 GB DVD-R / DVD+R** for lower-cost contrast-modulated optical patterns
-3. **Single-LED point light** (white penlight or phone LED held ~40° off-axis — **never use lasers**)
+3. **Single-LED point light** (white penlight or phone LED — **never use lasers**)
+
+### Viewing & Lighting Guide
+
+- **Handheld 3D stereo:** Hold a phone LED or 5000K penlight ~40° off-axis for crisp 12:00 / 6:00 horizontal-track binocular parallax, or bring the LED closer to your head and the disc's rotation axis (small off-axis angle) to widen the bright viewing sweet spot across more of the disc.
+- **Full-disc 360° turntable display:** Place a disc on a slow motorized USB-C turntable beneath a near-axis overhead pin LED. A small angle between the light and rotation axis lets the bright diffraction window sweep around the full 360° disc (planned dedicated 360° motorized display mode; binocular 3D stereo still peaks where tracks run horizontally at 12:00 and 6:00).
 
 ---
 

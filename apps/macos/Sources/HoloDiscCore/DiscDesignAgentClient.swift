@@ -246,7 +246,7 @@ public enum DiscDesignAgentPrompt {
        stereoProjectionMode ("uprightTopArc" | "sectorUpright" | "tangential"),
        discSpan ("full" | "halfDisc" | "quickRing" | "autoFit"),
        mediaPreset ("cmcmagBA5" | ...),
-       viewingPreset ("bdWideStereo" | "bdTurntable360" | "dvdStereo" | "benchDefault"),
+       viewingPreset ("bdWideStereo" | "bdTurntable360" | "bdNearAxis360" | "dvdStereo" | "benchDefault"),
        lightElevationDeg (5..85), lightAzimuthDeg (0..360),
        animationMode ("static3D" | "tiltFlipbook" | "turntable"),
        animationPreset ("spin" | "pulse" | "orbit" | "wave" | "flip"), animationFrames (2..16),

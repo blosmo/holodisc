@@ -3,6 +3,8 @@
  * with a clean Virtual Dry-Run fallback when previewed in a regular browser.
  */
 
+import type { CurvedTextSpecPayload } from "./lib/studioTypes";
+
 export interface OpticalDrive {
   id: string;
   displayName: string;
@@ -56,31 +58,66 @@ export interface BurnProgress {
   message: string;
 }
 
+export interface HoloDiscLayerPayload {
+  id: string;
+  name: string;
+  kind: "model3D" | "curvedText3D" | "design2D" | string;
+  isVisible: boolean;
+  fillMode?: "ring" | "cover";
+  radiusMm?: number;
+  angleDeg?: number;
+  scale?: number;
+  rotationDeg?: number;
+  yaw3DDeg?: number;
+  pitch3DDeg?: number;
+  roll3DDeg?: number;
+  depthScale?: number;
+  zOffsetMm?: number;
+  curveAroundDisc?: boolean;
+  curveStrength?: number;
+  carrierPeriodUm?: number;
+  spectralTint?: string;
+  symmetryMode?: string;
+  repeatCount?: number;
+  symmetrySpacing?: number;
+  coverZoom?: number;
+  coverOffsetXMm?: number;
+  coverOffsetYMm?: number;
+  modelId?: string;
+  objText?: string;
+  mesh?: string;
+  text?: CurvedTextSpecPayload;
+  imageDataUrl?: string;
+}
+
 export interface HoloDiscProjectPayload {
+  schemaVersion?: number;
   title: string;
   discFormat: "bdr25" | "dvdr47";
   mediaPreset: "cmcmagBA5" | "verbatimHTL" | "sonyBD" | "dvdR47";
-  renderStyle: "stereoParallax3D" | "sculpted3D" | "flat2D";
-  discSpan: "ring" | "full";
+  renderStyle: "stereoParallax3D" | "sculpted3D" | "crispHologram" | "flat2D";
+  discSpan: "lab" | "band" | "track" | "ring" | "full";
   lightElevationDeg: number;
+  lightAzimuthDeg?: number;
+  spiralShearTrimDeg?: number;
+  stereoViewPreset?: string | null;
   views: number;
-  layers: Array<{
-    id: string;
-    name: string;
-    kind: string;
-    isVisible: boolean;
-    modelId?: string;
-    objText?: string;
-  }>;
+  layers: HoloDiscLayerPayload[];
 }
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 }
 
-async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+async function tauriInvoke<T>(
+  cmd: string,
+  args?: Record<string, unknown> | Uint8Array | ArrayBuffer,
+  headers?: Record<string, string>,
+): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
+  return headers
+    ? invoke<T>(cmd, args as Record<string, unknown> | undefined, { headers })
+    : invoke<T>(cmd, args as Record<string, unknown> | undefined);
 }
 
 export async function listDrives(): Promise<OpticalDrive[]> {
@@ -147,7 +184,13 @@ export async function createIsoStream(path = ""): Promise<string> {
 }
 
 export async function writeIsoChunk(path: string, chunk: Uint8Array): Promise<void> {
-  await tauriInvoke<void>("write_iso_chunk", { path, bytes: Array.from(chunk) });
+  try {
+    await tauriInvoke<void>("write_iso_chunk_raw", chunk, {
+      "x-iso-path": encodeURIComponent(path),
+    });
+  } catch {
+    await tauriInvoke<void>("write_iso_chunk", { path, bytes: Array.from(chunk) });
+  }
 }
 
 export async function closeIsoStream(path: string): Promise<void> {
@@ -160,6 +203,7 @@ export async function burnIsoFile(
   speed: BurnSpeed,
   ejectAfter: boolean,
   onProgress: (p: BurnProgress) => void,
+  deleteIsoAfter = false,
 ): Promise<BurnProgress> {
   const { listen } = await import("@tauri-apps/api/event");
   const unlisten = await listen<BurnProgress>("burn-progress", (ev) => onProgress(ev.payload));
@@ -169,6 +213,7 @@ export async function burnIsoFile(
       isoPath,
       speed,
       ejectAfter,
+      deleteIsoAfter,
     });
   } finally {
     unlisten();
@@ -184,13 +229,13 @@ export async function pickSaveIsoPath(defaultName: string): Promise<string | nul
   });
 }
 
-export async function pickOpenProjectPath(): Promise<string | null> {
+export async function pickOpenProjectPath(pickFolder = false): Promise<string | null> {
   if (!isTauriRuntime()) return null;
   const { open } = await import("@tauri-apps/plugin-dialog");
   const result = await open({
-    directory: false,
+    directory: pickFolder,
     multiple: false,
-    filters: [{ name: "HoloDisc Project", extensions: ["json", "holodisc"] }],
+    filters: pickFolder ? undefined : [{ name: "HoloDisc Project (project.json)", extensions: ["json", "holodisc"] }],
   });
   return typeof result === "string" ? result : null;
 }
