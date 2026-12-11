@@ -490,7 +490,7 @@ export function createDocumentFromTemplate(template: TemplateId): StudioDocument
     lightElevationDeg: 35,
     lightAzimuthDeg: 225,
     spiralShearTrimDeg: -3,
-    span: "band",
+    span: "full",
     layers: [],
   };
 

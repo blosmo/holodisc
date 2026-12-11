@@ -1,17 +1,19 @@
 pub mod burner;
+pub mod iso_encoder;
 pub mod mmc;
 pub mod project;
 pub mod spti;
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
+use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, State};
 
 use burner::{BurnProgress, BurnSession, DiscProbe};
+use iso_encoder::{HologramIsoReader, HologramStreamSpec};
 use mmc::BurnSpeed;
 use project::{load_project, save_project, HoloDiscProject};
 use spti::{list_available_drives, open_transport, OpticalDrive};
@@ -75,6 +77,60 @@ async fn burn_iso_file(
     .map_err(|e| format!("Burn worker panicked: {e}"))?;
 
     result
+}
+
+#[tauri::command]
+async fn burn_hologram_stream(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    drive_id: String,
+    spec: HologramStreamSpec,
+    speed: BurnSpeed,
+    eject_after: bool,
+) -> Result<BurnProgress, String> {
+    state.cancel_burn.store(false, Ordering::Relaxed);
+    let cancel_flag = state.cancel_burn.clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reader = HologramIsoReader::new(spec)?;
+        let total_bytes = reader.total_bytes();
+        let mut transport = open_transport(&drive_id)?;
+        let mut session = BurnSession::new(transport.as_mut());
+        session.burn_iso_reader(
+            &mut reader,
+            total_bytes,
+            speed,
+            eject_after,
+            Some(&cancel_flag),
+            |progress| {
+                let _ = app.emit("burn-progress", &progress);
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("Burn worker panicked: {e}"))?
+}
+
+#[tauri::command]
+async fn export_hologram_iso(path: String, spec: HologramStreamSpec) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut reader = HologramIsoReader::new(spec)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .map_err(|e| format!("Failed to create '{path}': {e}"))?;
+        let mut writer = BufWriter::with_capacity(1024 * 1024, file);
+        std::io::copy(&mut reader, &mut writer)
+            .map_err(|e| format!("Failed writing ISO '{path}': {e}"))?;
+        writer
+            .flush()
+            .map_err(|e| format!("Failed flushing ISO '{path}': {e}"))?;
+        Ok(path)
+    })
+    .await
+    .map_err(|e| format!("ISO export worker panicked: {e}"))?
 }
 
 #[tauri::command]
@@ -239,6 +295,8 @@ pub fn run() {
             eject_drive,
             cancel_burn,
             burn_iso_file,
+            burn_hologram_stream,
+            export_hologram_iso,
             create_iso_stream,
             write_iso_chunk,
             write_iso_chunk_raw,

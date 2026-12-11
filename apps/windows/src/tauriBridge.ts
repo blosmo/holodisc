@@ -96,7 +96,7 @@ export interface HoloDiscProjectPayload {
   discFormat: "bdr25" | "dvdr47";
   mediaPreset: "cmcmagBA5" | "verbatimHTL" | "sonyBD" | "dvdR47";
   renderStyle: "stereoParallax3D" | "sculpted3D" | "crispHologram" | "flat2D";
-  discSpan: "lab" | "band" | "track" | "ring" | "full";
+  discSpan: "lab" | "band" | "track" | "ring" | "quickRing" | "halfDisc" | "full";
   lightElevationDeg: number;
   lightAzimuthDeg?: number;
   spiralShearTrimDeg?: number;
@@ -255,6 +255,54 @@ export async function loadProject(path: string): Promise<HoloDiscProjectPayload>
 
 export async function saveProject(path: string, project: HoloDiscProjectPayload): Promise<string> {
   return tauriInvoke<string>("save_holodisc_project", { path, project });
+}
+
+export interface HologramStreamSpec {
+  format: "bdr" | "dvdr";
+  totalClusters: number;
+  radialBins: number;
+  angularBins: number;
+  rMinMm: number;
+  rMaxMm: number;
+  rCov0Mm: number;
+  rCov1Mm: number;
+  carrierBytes: number[];
+  fillerBytes: number[];
+  fieldU8: number[];
+  metadataCluster0: number[];
+}
+
+export async function burnHologramStream(
+  driveId: string,
+  spec: HologramStreamSpec,
+  speed: BurnSpeed,
+  ejectAfter: boolean,
+  onProgress: (progress: BurnProgress) => void,
+): Promise<BurnProgress> {
+  if (!isTauriRuntime()) {
+    throw new Error("Direct optical burning requires the HoloDisc Windows desktop runtime.");
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  const unlisten = await listen<BurnProgress>("burn-progress", (ev) => {
+    onProgress(ev.payload);
+  });
+  try {
+    return await tauriInvoke<BurnProgress>("burn_hologram_stream", {
+      driveId,
+      spec,
+      speed,
+      ejectAfter,
+    });
+  } finally {
+    unlisten();
+  }
+}
+
+export async function exportHologramIso(
+  path: string,
+  spec: HologramStreamSpec,
+): Promise<string> {
+  return tauriInvoke<string>("export_hologram_iso", { path, spec });
 }
 
 export async function openExternalUrl(url: string): Promise<void> {

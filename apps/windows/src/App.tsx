@@ -89,11 +89,13 @@ import {
   type ViewingConfigurationPreset,
 } from "./lib/studioTypes";
 import {
+  burnHologramStream,
   burnIsoFile,
   cancelBurn,
   closeIsoStream,
   createIsoStream,
   ejectDrive,
+  exportHologramIso,
   isTauriRuntime,
   listDrives,
   loadProject,
@@ -107,6 +109,7 @@ import {
   type BurnProgress,
   type BurnSpeed,
   type DiscProbe,
+  type HologramStreamSpec,
   type HoloDiscProjectPayload,
   type OpticalDrive,
 } from "./tauriBridge";
@@ -339,6 +342,8 @@ export function App() {
     if (doc.span === "lab") return 64;
     if (doc.span === "band") return 1024;
     if (doc.span === "track") return 2048;
+    if (doc.span === "quickRing") return doc.format === "dvdr" ? 9_000 : 48_000;
+    if (doc.span === "halfDisc") return doc.format === "dvdr" ? 34_000 : 182_000;
     return doc.format === "dvdr" ? FULL_DVD_CLUSTERS : FULL_DISC_CLUSTERS;
   }, [doc.span, doc.format]);
 
@@ -656,6 +661,45 @@ export function App() {
     }
   }, [doc, closePopovers]);
 
+  const buildNativeStreamSpec = useCallback(async (): Promise<HologramStreamSpec> => {
+    if (!isoPlan) throw new Error("ISO plan is unavailable.");
+    // Generate only cluster 0 (64 KiB ISO-9660 volume descriptors + root directory) in <1 ms;
+    // native Rust streams clusters 1..totalClusters directly in RAM at >400 MB/s.
+    let cluster0: Uint8Array | null = null;
+    for await (const chunk of generateIsoClustersAsync({
+      mode: "hologram",
+      format: doc.format,
+      clusters: targetClusters,
+      field,
+      volumeId: doc.title,
+      media: [],
+      mediaPosition,
+    })) {
+      cluster0 = chunk.bytes;
+      break;
+    }
+    if (!cluster0) throw new Error("Failed to build ISO-9660 cluster 0 metadata.");
+
+    const fieldU8 = new Array<number>(field.field.length);
+    for (let i = 0; i < field.field.length; i++) {
+      fieldU8[i] = Math.max(0, Math.min(255, Math.round(field.field[i] * 255)));
+    }
+    return {
+      format: doc.format,
+      totalClusters: targetClusters,
+      radialBins: field.radialBins,
+      angularBins: field.angularBins,
+      rMinMm: field.rMinMm,
+      rMaxMm: field.rMaxMm,
+      rCov0Mm: isoPlan.coveredRadiusMm[0],
+      rCov1Mm: isoPlan.coveredRadiusMm[1],
+      carrierBytes: field.cell ? [...field.cell.carrier.bytes] : [0xaa],
+      fillerBytes: field.cell ? [...field.cell.filler.bytes] : [0x00],
+      fieldU8,
+      metadataCluster0: Array.from(cluster0),
+    };
+  }, [isoPlan, doc.format, doc.title, targetClusters, field, mediaPosition]);
+
   const streamIsoToPath = useCallback(
     async (targetPath: string): Promise<string> => {
       const openedPath = await createIsoStream(targetPath);
@@ -740,8 +784,11 @@ export function App() {
         `${doc.title.replace(/[^A-Za-z0-9_-]+/g, "_") || "holodisc"}-${doc.format}.iso`,
       );
       if (!savePath) return;
-      setBusyMessage("Encoding optical ISO...");
-      const outPath = await streamIsoToPath(savePath);
+      setBusyMessage("Writing optical ISO (native Rust encoder)...");
+      const outPath =
+        mediaFiles.length === 0
+          ? await exportHologramIso(savePath, await buildNativeStreamSpec())
+          : await streamIsoToPath(savePath);
       setStatusNotice({ kind: "ok", text: `Exported ISO image to ${outPath}` });
     } catch (err) {
       setStatusNotice({ kind: "error", text: String(err) });
@@ -757,6 +804,7 @@ export function App() {
     field,
     mediaFiles,
     mediaPosition,
+    buildNativeStreamSpec,
     streamIsoToPath,
   ]);
 
@@ -774,17 +822,32 @@ export function App() {
     }
 
     try {
-      setBusyMessage("Encoding hologram stream for optical burner...");
-      const tempIso = await streamIsoToPath("");
-      setBusyMessage(null);
-      const result = await burnIsoFile(
-        selectedDriveId,
-        tempIso,
-        speed,
-        ejectAfter,
-        (progress) => setBurnProgress(progress),
-        true,
-      );
+      let result: BurnProgress;
+      if (mediaFiles.length === 0) {
+        // Direct native Rust streaming into Win32 SCSI SPTI — zero temp ISO file, instant start.
+        setBusyMessage("Starting direct optical stream...");
+        const spec = await buildNativeStreamSpec();
+        setBusyMessage(null);
+        result = await burnHologramStream(
+          selectedDriveId,
+          spec,
+          speed,
+          ejectAfter,
+          (progress) => setBurnProgress(progress),
+        );
+      } else {
+        setBusyMessage("Packing Hybrid Mixtape ISO stream...");
+        const tempIso = await streamIsoToPath("");
+        setBusyMessage(null);
+        result = await burnIsoFile(
+          selectedDriveId,
+          tempIso,
+          speed,
+          ejectAfter,
+          (progress) => setBurnProgress(progress),
+          true,
+        );
+      }
       setBurnProgress(result);
       setStatusNotice({
         kind: result.stage === "completed" ? "ok" : "info",
@@ -795,7 +858,15 @@ export function App() {
     } finally {
       setBusyMessage(null);
     }
-  }, [isoPlan, streamIsoToPath, selectedDriveId, speed, ejectAfter]);
+  }, [
+    isoPlan,
+    mediaFiles.length,
+    buildNativeStreamSpec,
+    streamIsoToPath,
+    selectedDriveId,
+    speed,
+    ejectAfter,
+  ]);
 
   // Global keyboard shortcuts matching macOS Studio ergonomics
   useEffect(() => {
@@ -1943,14 +2014,14 @@ export function App() {
                       commitDoc((prev) => ({ ...prev, span: e.target.value as SpanOption }))
                     }
                   >
-                    <option value="lab">Lab sample (64 clusters · 4 MB)</option>
-                    <option value="band">Test band (1,024 clusters · 64 MB)</option>
-                    <option value="track">Wide band (2,048 clusters · 128 MB)</option>
+                    <option value="quickRing">Quick 7 mm</option>
+                    <option value="halfDisc">Half 20 mm</option>
                     <option value="full">
                       {doc.format === "dvdr"
-                        ? "Full DVD-R (71,722 clusters · 4.7 GB)"
-                        : "Full BD-R (381,856 clusters · 25 GB)"}
+                        ? "Full 34 mm DVD-R (4.7 GB)"
+                        : "Full 34 mm BD-R (25 GB)"}
                     </option>
+                    <option value="band">Lab test band (64 MB)</option>
                   </select>
                 </InspectorField>
               </section>
@@ -2668,12 +2739,12 @@ export function App() {
                         commitDoc((prev) => ({ ...prev, span: e.target.value as SpanOption }))
                       }
                     >
-                      <option value="lab">Lab sample (4 MB)</option>
-                      <option value="band">Test band (64 MB)</option>
-                      <option value="track">Wide band (128 MB)</option>
+                      <option value="quickRing">Quick 7 mm</option>
+                      <option value="halfDisc">Half 20 mm</option>
                       <option value="full">
-                        {doc.format === "dvdr" ? "Full DVD-R (4.7 GB)" : "Full BD-R (25 GB)"}
+                        {doc.format === "dvdr" ? "Full 34 mm DVD-R (4.7 GB)" : "Full 34 mm BD-R (25 GB)"}
                       </option>
+                      <option value="band">Lab test band (64 MB)</option>
                     </select>
                   </InspectorField>
                 </section>
@@ -2710,7 +2781,12 @@ export function App() {
         open={showBurnSheet}
         title={doc.title}
         format={doc.format}
+        renderStyle={doc.renderStyle}
+        has3DModel={doc.layers.some((l) => l.isVisible && l.kind === "model3D")}
+        span={doc.span}
         isoPlan={isoPlan}
+        mediaBytes={mediaBytes}
+        mediaPosition={mediaPosition}
         drives={drives}
         selectedDriveId={selectedDriveId}
         probe={probe}
@@ -2720,14 +2796,22 @@ export function App() {
         burnProgress={burnProgress}
         viewingInstruction={viewingInstructionFor(doc)}
         isTauri={isTauriRuntime()}
+        onSpanChange={(s) => commitDoc((prev) => ({ ...prev, span: s }))}
+        onUseStereo3D={() => commitDoc((prev) => ({ ...prev, renderStyle: "stereoParallax3D" }))}
         onSelectDrive={setSelectedDriveId}
         onRefreshDrives={() => void refreshDrives()}
         onEjectDrive={() => void ejectDrive(selectedDriveId)}
         onSpeedChange={setSpeed}
         onEjectAfterChange={setEjectAfter}
+        onExportIso={() => void handleExportIso()}
         onStartBurn={() => void handleStartBurn()}
         onCancelBurn={() => void cancelBurn()}
-        onClose={() => setShowBurnSheet(false)}
+        onClose={() => {
+          setShowBurnSheet(false);
+          if (burnProgress && ["completed", "cancelled", "failed"].includes(burnProgress.stage)) {
+            setBurnProgress(null);
+          }
+        }}
       />
 
       <HomeModal
