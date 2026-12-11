@@ -1,0 +1,149 @@
+name: HoloDisc
+options:
+  bundleIdPrefix: org.holodisc
+  developmentLanguage: en
+  createIntermediateGroups: true
+packages:
+  HoloDiscPackage:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SDKROOT: macosx
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "2"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: ""
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  HoloDisc:
+    type: application
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: HoloDiscApp
+    dependencies:
+      - package: HoloDiscPackage
+        product: HoloDiscStudio
+      - target: HoloDiscLiveActivity
+        embed: true
+        codeSign: true
+      - target: HoloDiscMCP
+        embed: false
+    postCompileScripts:
+      - name: Bundle Icon Composer & MCP CLI
+        basedOnDependencyAnalysis: false
+        script: |
+          set -euo pipefail
+          MACOS_ROOT="${SRCROOT}/.."
+          RES_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
+          EXEC_DIR="${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}"
+          mkdir -p "${RES_DIR}/AppIcons" "${EXEC_DIR}"
+
+          if [ -d "${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons" ]; then
+            cp -f "${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/"*.png "${RES_DIR}/AppIcons/"
+          fi
+
+          ICON_COMPOSER_SRC="${MACOS_ROOT}/Design/AppIcons/04-Cute-Cat-Scan-BDR.icon"
+          if [ -d "${ICON_COMPOSER_SRC}" ] && command -v actool >/dev/null 2>&1; then
+            TMP_ICON="$(mktemp -d "${TARGET_TEMP_DIR:-/tmp}/holodisc-icon.XXXXXX")"
+            trap 'rm -rf "${TMP_ICON}"' EXIT
+            cp -R "${ICON_COMPOSER_SRC}" "${TMP_ICON}/HoloDisc.icon"
+            actool "${TMP_ICON}/HoloDisc.icon" \
+              --compile "${RES_DIR}" \
+              --output-format human-readable-text \
+              --output-partial-info-plist "${TMP_ICON}/icon-partial.plist" \
+              --app-icon HoloDisc \
+              --include-all-app-icons \
+              --enable-on-demand-resources NO \
+              --development-region en \
+              --target-device mac \
+              --minimum-deployment-target 14.0 \
+              --platform macosx >/dev/null
+          fi
+
+          if [ -f "${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/cat-scan.png" ] && [ ! -f "${RES_DIR}/HoloDisc.icns" ]; then
+            ICNS_TMP="$(mktemp -d "${TARGET_TEMP_DIR:-/tmp}/holodisc-icns.XXXXXX")"
+            ICONSET="${ICNS_TMP}/HoloDisc.iconset"
+            mkdir -p "${ICONSET}"
+            SRC_PNG="${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/cat-scan.png"
+            for s in 16 32 128 256 512; do
+              sips -z "$s" "$s" "${SRC_PNG}" --out "${ICONSET}/icon_${s}x${s}.png" >/dev/null
+              sips -z $((s * 2)) $((s * 2)) "${SRC_PNG}" --out "${ICONSET}/icon_${s}x${s}@2x.png" >/dev/null
+            done
+            iconutil -c icns "${ICONSET}" -o "${RES_DIR}/HoloDisc.icns"
+            rm -rf "${ICNS_TMP}"
+          fi
+
+          MCP_SRC="${BUILT_PRODUCTS_DIR}/holodisc-mcp"
+          if [ -f "${MCP_SRC}" ]; then
+            MCP_DST="${EXEC_DIR}/holodisc-mcp"
+            cp -f "${MCP_SRC}" "${MCP_DST}"
+            chmod +x "${MCP_DST}"
+            if [ -n "${EXPANDED_CODE_SIGN_IDENTITY:-}" ] && [ "${EXPANDED_CODE_SIGN_IDENTITY}" != "-" ]; then
+              SIGN_ARGS=(--force --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY}")
+              if [ -n "${CODE_SIGN_KEYCHAIN:-}" ]; then
+                SIGN_ARGS+=(--keychain "${CODE_SIGN_KEYCHAIN}")
+              fi
+              codesign "${SIGN_ARGS[@]}" "${MCP_DST}"
+            fi
+          fi
+    settings:
+      base:
+        PRODUCT_NAME: HoloDisc
+        PRODUCT_BUNDLE_IDENTIFIER: org.holodisc.studio
+        INFOPLIST_FILE: HoloDisc-Info.plist
+        CODE_SIGN_ENTITLEMENTS: HoloDisc.entitlements
+        ENABLE_APP_SANDBOX: NO
+        SKIP_INSTALL: NO
+        INSTALL_PATH: /Applications
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    scheme:
+      build:
+        targets:
+          HoloDisc: all
+
+  HoloDiscLiveActivity:
+    type: app-extension
+    platform: macOS
+    deploymentTarget: "27.3"
+    sources:
+      - path: ../Sources/HoloDiscLiveActivity
+    dependencies:
+      - package: HoloDiscPackage
+        product: HoloDiscLiveActivityModel
+      - sdk: SwiftUI.framework
+      - sdk: WidgetKit.framework
+      - sdk: ActivityKit.framework
+    settings:
+      base:
+        PRODUCT_NAME: HoloDiscLiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: org.holodisc.studio.LiveActivity
+        INFOPLIST_FILE: HoloDiscLiveActivity-Info.plist
+        CODE_SIGN_ENTITLEMENTS: HoloDiscLiveActivity.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        ENABLE_APP_SANDBOX: YES
+        SKIP_INSTALL: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) HOLODISC_NATIVE_LIVE_ACTIVITY_EXT"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+          - "@executable_path/../../../../Frameworks"
+
+  HoloDiscMCP:
+    type: tool
+    platform: macOS
+    deploymentTarget: "14.0"
+    sources:
+      - path: ../Sources/HoloDiscMCP
+    dependencies:
+      - package: HoloDiscPackage
+        product: HoloDiscCore
+    settings:
+      base:
+        PRODUCT_NAME: holodisc-mcp
+        SKIP_INSTALL: YES

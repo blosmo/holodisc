@@ -24,19 +24,28 @@ enum StudioE2EHarness {
 
     static func runIfRequested() {
         let env = ProcessInfo.processInfo.environment
+        if env["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1" {
+            let reportPath = env["HOLODISC_E2E_REPORT"]
+            let holdSeconds = Double(env["HOLODISC_LIVE_ACTIVITY_HOLD_SECONDS"] ?? "") ?? 8.0
+            Task { @MainActor in
+                let report = await executeLiveActivityVerification(holdSeconds: holdSeconds)
+                writeReport(report, to: reportPath)
+                for c in report.checks {
+                    let mark = c.passed ? "✓" : "✗"
+                    fputs("\(mark) [LiveActivityQA] \(c.name) (\(c.elapsedMs) ms): \(c.detail)\n", stderr)
+                }
+                fflush(stderr)
+                exit(report.passed ? 0 : 1)
+            }
+            return
+        }
         guard env["HOLODISC_E2E_FLOW"] == "1" else { return }
         let liveAgents = env["HOLODISC_E2E_LIVE_AGENTS"] == "1"
         let reportPath = env["HOLODISC_E2E_REPORT"]
 
         Task { @MainActor in
             let report = await execute(liveAgents: liveAgents)
-            if let reportPath, !reportPath.isEmpty {
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                if let data = try? encoder.encode(report) {
-                    try? data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
-                }
-            }
+            writeReport(report, to: reportPath)
             for c in report.checks {
                 let mark = c.passed ? "✓" : "✗"
                 fputs("\(mark) [E2E] \(c.name) (\(c.elapsedMs) ms): \(c.detail)\n", stderr)
@@ -44,6 +53,86 @@ enum StudioE2EHarness {
             fflush(stderr)
             exit(report.passed ? 0 : 1)
         }
+    }
+
+    private static func writeReport(_ report: Report, to reportPath: String?) {
+        guard let reportPath, !reportPath.isEmpty else { return }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(report) {
+            try? data.write(to: URL(fileURLWithPath: reportPath), options: .atomic)
+        }
+    }
+
+    private static func executeLiveActivityVerification(holdSeconds: Double) async -> Report {
+        let model = StudioModel.shared
+        model.showOnboardingSheet = false
+        AppInstallCoordinator.shared.showInstallSheet = false
+
+        var checks: [CheckResult] = []
+        let start = ContinuousClock.now
+        NSApp.setActivationPolicy(.regular)
+        let activeDeadline = Date().addingTimeInterval(5)
+        while !NSApp.isActive && Date() < activeDeadline {
+            NSApp.activate(ignoringOtherApps: true)
+            NSApp.windows.first?.makeKeyAndOrderFront(nil)
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        NSApp.windows.first?.makeKeyAndOrderFront(nil)
+        try? await Task.sleep(for: .milliseconds(350))
+
+        model.newProject()
+        model.applyTemplate(.celestialMandala)
+        model.selectedDrive = .virtualDryRun
+        model.setDiscSpan(.track)
+        model.burnSpeed = .x2
+        model.showBurnSheet = false
+        model.startBurn()
+
+        let controller = BurnLiveActivityController.shared
+        let activationDeadline = Date().addingTimeInterval(10)
+        while !controller.isActivityKitActive
+            && (controller.lastActivityKitError == nil || controller.lastActivityKitError?.contains("visibility") == true)
+            && Date() < activationDeadline
+        {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+
+        let active = controller.isActivityKitActive
+        let count = controller.activeActivityKitCount
+        let err = controller.lastActivityKitError ?? "none"
+        let elapsedWaitMs = Int(((ContinuousClock.now - start) / .milliseconds(1)).rounded())
+        checks.append(CheckResult(
+            name: "activitykit-start",
+            passed: active && count > 0,
+            detail: "isActivityKitActive=\(active) activeCount=\(count) isActive=\(NSApp.isActive) error=\(err)",
+            elapsedMs: elapsedWaitMs
+        ))
+
+        if holdSeconds > 0 {
+            try? await Task.sleep(for: .seconds(holdSeconds))
+        }
+
+        let holdProgress = controller.currentSnapshot.map { "\($0.percent)% \($0.stageLabel)" }
+            ?? (model.burnProgress.map { "\(Int(($0.fraction * 100).rounded()))%" } ?? "none")
+        checks.append(CheckResult(
+            name: "live-activity-hold",
+            passed: true,
+            detail: "snapshot=\(holdProgress) isBurnActive=\(model.isBurnActive) hasFallbackStatusItem=\(controller.isActivityKitActive ? "suppressed" : "active")",
+            elapsedMs: Int(((ContinuousClock.now - start) / .milliseconds(1)).rounded())
+        ))
+
+        let finishDeadline = Date().addingTimeInterval(25)
+        while model.isBurnActive && Date() < finishDeadline {
+            try? await Task.sleep(for: .milliseconds(150))
+        }
+        if model.isBurnActive {
+            model.cancelBurn()
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        model.clearBurnSession()
+
+        return Report(passed: checks.allSatisfy(\.passed), checks: checks)
     }
 
     private static func execute(liveAgents: Bool) async -> Report {

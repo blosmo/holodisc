@@ -180,7 +180,11 @@ struct HoloDiscMCPTests {
         args = []
         """.utf8).write(to: codexURL)
 
-        let installer = HoloDiscMCPInstaller(homeDirectory: fakeHome, executablePathOverride: fakeBinary.path)
+        let installer = HoloDiscMCPInstaller(
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeHome.appending(path: "Applications", directoryHint: .isDirectory),
+            executablePathOverride: fakeBinary.path
+        )
 
         // Connect all detected (Claude Code & Codex CLI)
         let connected = try installer.connectAllDetected(readOnly: true)
@@ -314,7 +318,11 @@ struct HoloDiscMCPTests {
         try Data("#!/bin/sh\necho ok\n".utf8).write(to: fakeBinary)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBinary.path)
 
-        let installer = HoloDiscMCPInstaller(homeDirectory: fakeHome, executablePathOverride: fakeBinary.path)
+        let installer = HoloDiscMCPInstaller(
+            homeDirectory: fakeHome,
+            applicationsDirectory: fakeHome.appending(path: "Applications", directoryHint: .isDirectory),
+            executablePathOverride: fakeBinary.path
+        )
 
         for target in [MCPClientTarget.antigravity, .cursor, .claudeDesktop, .codex] {
             let url = target.configURL(homeDirectory: fakeHome)

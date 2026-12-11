@@ -1,5 +1,6 @@
 import AppKit
 import HoloDiscCore
+import HoloDiscLiveActivityModel
 import Observation
 import os
 import SwiftUI
@@ -14,16 +15,19 @@ private actor BurnActivityKitSession {
     private static let log = Logger(subsystem: "org.holodisc.studio", category: "LiveActivity")
     private var activeActivityID: String?
 
-    func start(with snapshot: BurnLiveSnapshot) async -> Bool {
+    func start(with snapshot: BurnLiveSnapshot) async -> (started: Bool, error: String?, needsForegroundRetry: Bool) {
         if let existingID = activeActivityID,
            let existing = Activity<BurnActivityAttributes>.activities.first(where: { $0.id == existingID }) {
             let finalState = BurnActivityAttributes.ContentState(from: snapshot)
             await existing.end(ActivityContent(state: finalState, staleDate: nil), dismissalPolicy: .immediate)
             activeActivityID = nil
         }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            Self.log.notice("ActivityKit Live Activities disabled or unauthorized for this bundle.")
-            return false
+        let enabled = ActivityAuthorizationInfo().areActivitiesEnabled
+        Self.log.notice("ActivityAuthorizationInfo areActivitiesEnabled=\(enabled, privacy: .public)")
+        guard enabled else {
+            let message = "ActivityKit Live Activities disabled or unauthorized for this bundle."
+            Self.log.notice("\(message, privacy: .public)")
+            return (false, message, false)
         }
         let attributes = BurnActivityAttributes(from: snapshot)
         let state = BurnActivityAttributes.ContentState(from: snapshot)
@@ -35,12 +39,15 @@ private actor BurnActivityKitSession {
                 pushType: nil
             )
             activeActivityID = created.id
-            Self.log.info("Started macOS ActivityKit Live Activity: \(created.id, privacy: .public)")
-            return true
+            Self.log.notice("Started macOS ActivityKit Live Activity: \(created.id, privacy: .public) (active count: \(Activity<BurnActivityAttributes>.activities.count, privacy: .public))")
+            return (true, nil, false)
         } catch {
-            Self.log.error("Failed to start ActivityKit Live Activity: \(error.localizedDescription, privacy: .public)")
+            let description = String(describing: error)
+            let detail = "\(description) (\(error.localizedDescription))"
+            Self.log.error("Failed to start ActivityKit Live Activity: \(detail, privacy: .public)")
             activeActivityID = nil
-            return false
+            let isVisibilityError = description.contains("visibility")
+            return (false, detail, isVisibilityError)
         }
     }
 
@@ -58,9 +65,14 @@ private actor BurnActivityKitSession {
         guard let activity = Activity<BurnActivityAttributes>.activities.first(where: { $0.id == activeActivityID }) else { return }
         let state = BurnActivityAttributes.ContentState(from: snapshot)
         let policy: ActivityUIDismissalPolicy = snapshot.isCompleted
-            ? .after(Date().addingTimeInterval(60))
+            ? .after(Date().addingTimeInterval(45))
             : .immediate
+        Self.log.notice("Ending macOS ActivityKit Live Activity: \(activeActivityID, privacy: .public) stage=\(snapshot.stageLabel, privacy: .public)")
         await activity.end(ActivityContent(state: state, staleDate: nil), dismissalPolicy: policy)
+    }
+
+    func activeCount() -> Int {
+        Activity<BurnActivityAttributes>.activities.count
     }
 }
 #endif
@@ -86,7 +98,11 @@ final class BurnLiveActivityController {
             if !liveActivityEnabled {
                 teardownLiveSurfaces()
             } else if let snapshot = currentSnapshot, !snapshot.isTerminal {
-                syncLiveSurfaces(with: snapshot, forceActivityUpdate: true)
+                lastPublishedSnapshot = snapshot
+                lastActivityUpdateAt = Date()
+                startActivityKitIfAvailable(with: snapshot)
+                syncLiveSurfaces(with: snapshot, forceActivityUpdate: false, publishActivityUpdate: false)
+                startTickTimer()
             }
         }
     }
@@ -102,6 +118,8 @@ final class BurnLiveActivityController {
 
     private(set) var currentSnapshot: BurnLiveSnapshot?
     private(set) var isActivityKitActive = false
+    private(set) var lastActivityKitError: String?
+    private(set) var activeActivityKitCount = 0
 
     @ObservationIgnored private var burnStartedAt = Date()
     @ObservationIgnored private var initialEstimatedSeconds: Double?
@@ -109,6 +127,12 @@ final class BurnLiveActivityController {
     @ObservationIgnored private var lastActivityUpdateAt: Date?
     @ObservationIgnored private var tickTimer: Timer?
     @ObservationIgnored private var terminalCleanupTask: Task<Void, Never>?
+    @ObservationIgnored private var activityKitQueue: Task<Void, Never>?
+    @ObservationIgnored private var burnGeneration: UInt64 = 0
+    @ObservationIgnored private var pendingForegroundActivityStart = false
+    @ObservationIgnored private var foregroundActiveRetryCount = 0
+    @ObservationIgnored private var foregroundRetryTask: Task<Void, Never>?
+    @ObservationIgnored private var didBecomeActiveObserver: NSObjectProtocol?
 
     // Menu Bar live pill (`NSStatusItem`) + Liquid Glass popover
     @ObservationIgnored private var statusItem: NSStatusItem?
@@ -129,6 +153,15 @@ final class BurnLiveActivityController {
             self.notificationsEnabled = true
         } else {
             self.notificationsEnabled = UserDefaults.standard.bool(forKey: Self.notificationsDefaultsKey)
+        }
+        self.didBecomeActiveObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.retryActivityKitStartAfterForegroundActivation()
+            }
         }
     }
 
@@ -171,10 +204,19 @@ final class BurnLiveActivityController {
             now: now
         )
         currentSnapshot = snapshot
+        burnGeneration &+= 1
+        pendingForegroundActivityStart = false
+        foregroundActiveRetryCount = 0
+        foregroundRetryTask?.cancel()
+        foregroundRetryTask = nil
+        lastActivityKitError = nil
+        activeActivityKitCount = 0
 
         guard liveActivityEnabled else { return }
+        lastPublishedSnapshot = snapshot
+        lastActivityUpdateAt = now
         startActivityKitIfAvailable(with: snapshot)
-        syncLiveSurfaces(with: snapshot, forceActivityUpdate: true)
+        syncLiveSurfaces(with: snapshot, forceActivityUpdate: false, publishActivityUpdate: false)
         startTickTimer()
     }
 
@@ -201,20 +243,26 @@ final class BurnLiveActivityController {
         currentSnapshot = snapshot
 
         if liveActivityEnabled {
-            syncLiveSurfaces(with: snapshot, forceActivityUpdate: false)
+            syncLiveSurfaces(with: snapshot, forceActivityUpdate: false, publishActivityUpdate: !snapshot.isTerminal)
         }
 
         if snapshot.isTerminal {
             stopTickTimer()
             if liveActivityEnabled {
+                let hadActivityKit = isActivityKitActive
                 endActivityKitIfAvailable(with: snapshot)
                 updateDockTile(with: nil)
-                // Keep completed pill visible briefly in Menu Bar so user can glance at final duration.
-                terminalCleanupTask?.cancel()
-                terminalCleanupTask = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .seconds(45))
-                    guard !Task.isCancelled, self?.currentSnapshot?.isTerminal == true else { return }
-                    self?.removeStatusItem()
+                if hadActivityKit {
+                    // ActivityKit keeps the completed Live Activity visible for 45s; avoid showing a duplicate pill.
+                    removeStatusItem()
+                } else {
+                    // Keep completed fallback pill visible briefly in Menu Bar so user can glance at final duration.
+                    terminalCleanupTask?.cancel()
+                    terminalCleanupTask = Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: .seconds(45))
+                        guard !Task.isCancelled, self?.currentSnapshot?.isTerminal == true else { return }
+                        self?.removeStatusItem()
+                    }
                 }
             }
             if notificationsEnabled, let payload = BurnLiveActivityFormatter.terminalNotification(for: snapshot) {
@@ -227,12 +275,19 @@ final class BurnLiveActivityController {
         terminalCleanupTask?.cancel()
         terminalCleanupTask = nil
         stopTickTimer()
+        burnGeneration &+= 1
+        pendingForegroundActivityStart = false
+        foregroundActiveRetryCount = 0
+        foregroundRetryTask?.cancel()
+        foregroundRetryTask = nil
         if let snap = currentSnapshot, !snap.isTerminal {
             endActivityKitIfAvailable(with: snap)
         }
         currentSnapshot = nil
         lastPublishedSnapshot = nil
         lastActivityUpdateAt = nil
+        lastActivityKitError = nil
+        activeActivityKitCount = 0
         removeStatusItem()
         updateDockTile(with: nil)
     }
@@ -267,24 +322,34 @@ final class BurnLiveActivityController {
             refreshed.estimatedRemainingSeconds = max(0, endDate.timeIntervalSince(now))
         }
         currentSnapshot = refreshed
-        updateStatusItem(with: refreshed)
+        if !isActivityKitActive {
+            updateStatusItem(with: refreshed)
+        }
     }
 
     // MARK: - Live Surface Synchronization
 
-    private func syncLiveSurfaces(with snapshot: BurnLiveSnapshot, forceActivityUpdate: Bool) {
+    private func syncLiveSurfaces(
+        with snapshot: BurnLiveSnapshot,
+        forceActivityUpdate: Bool,
+        publishActivityUpdate: Bool = true
+    ) {
         let now = Date()
-        if forceActivityUpdate || BurnLiveActivityFormatter.shouldPublishActivityUpdate(
+        if publishActivityUpdate && (forceActivityUpdate || BurnLiveActivityFormatter.shouldPublishActivityUpdate(
             previous: lastPublishedSnapshot,
             next: snapshot,
             lastPublishedAt: lastActivityUpdateAt,
             now: now
-        ) {
+        )) {
             updateActivityKitIfAvailable(with: snapshot)
             lastPublishedSnapshot = snapshot
             lastActivityUpdateAt = now
         }
-        updateStatusItem(with: snapshot)
+        if isActivityKitActive {
+            removeStatusItem()
+        } else {
+            updateStatusItem(with: snapshot)
+        }
         updateDockTile(with: snapshot.isTerminal ? nil : snapshot)
     }
 
@@ -292,6 +357,11 @@ final class BurnLiveActivityController {
         stopTickTimer()
         terminalCleanupTask?.cancel()
         terminalCleanupTask = nil
+        burnGeneration &+= 1
+        pendingForegroundActivityStart = false
+        foregroundActiveRetryCount = 0
+        foregroundRetryTask?.cancel()
+        foregroundRetryTask = nil
         if let snap = currentSnapshot {
             endActivityKitIfAvailable(with: snap)
         }
@@ -299,7 +369,27 @@ final class BurnLiveActivityController {
         updateDockTile(with: nil)
     }
 
+    private func retryActivityKitStartAfterForegroundActivation() {
+        guard pendingForegroundActivityStart,
+              liveActivityEnabled,
+              !isActivityKitActive,
+              let snap = currentSnapshot,
+              !snap.isTerminal else { return }
+        pendingForegroundActivityStart = false
+        foregroundRetryTask?.cancel()
+        foregroundRetryTask = nil
+        startActivityKitIfAvailable(with: snap)
+    }
+
     // MARK: - Native macOS 27.3+ ActivityKit
+
+    private func enqueueActivityKitWork(_ work: @escaping @Sendable () async -> Void) {
+        let previous = activityKitQueue
+        activityKitQueue = Task {
+            await previous?.value
+            await work()
+        }
+    }
 
     #if canImport(ActivityKit) && compiler(>=6.4.2)
     @available(macOS 27.3, *)
@@ -315,9 +405,46 @@ final class BurnLiveActivityController {
         #if canImport(ActivityKit) && compiler(>=6.4.2)
         if #available(macOS 27.3, *) {
             let session = getActivitySession()
-            Task { @MainActor [weak self] in
-                let started = await session.start(with: snapshot)
-                self?.isActivityKitActive = started
+            let gen = burnGeneration
+            enqueueActivityKitWork { [weak self] in
+                let result = await session.start(with: snapshot)
+                let count = await session.activeCount()
+                await MainActor.run { [weak self] in
+                    guard let self, self.burnGeneration == gen else { return }
+                    self.isActivityKitActive = result.started
+                    self.lastActivityKitError = result.error
+                    self.activeActivityKitCount = count
+                    if result.started {
+                        self.pendingForegroundActivityStart = false
+                        self.foregroundActiveRetryCount = 0
+                        self.foregroundRetryTask?.cancel()
+                        self.foregroundRetryTask = nil
+                        self.removeStatusItem()
+                    } else if result.needsForegroundRetry,
+                              self.liveActivityEnabled,
+                              self.currentSnapshot?.isTerminal != true {
+                        self.pendingForegroundActivityStart = true
+                        if NSApp?.isActive == true, self.foregroundActiveRetryCount < 3 {
+                            self.foregroundActiveRetryCount += 1
+                            self.foregroundRetryTask?.cancel()
+                            self.foregroundRetryTask = Task { @MainActor [weak self] in
+                                try? await Task.sleep(for: .milliseconds(350))
+                                guard let self,
+                                      !Task.isCancelled,
+                                      self.burnGeneration == gen,
+                                      self.pendingForegroundActivityStart,
+                                      self.liveActivityEnabled,
+                                      !self.isActivityKitActive,
+                                      let snap = self.currentSnapshot,
+                                      !snap.isTerminal else { return }
+                                self.pendingForegroundActivityStart = false
+                                self.startActivityKitIfAvailable(with: snap)
+                            }
+                        }
+                    } else {
+                        self.pendingForegroundActivityStart = false
+                    }
+                }
             }
         }
         #endif
@@ -326,7 +453,7 @@ final class BurnLiveActivityController {
     private func updateActivityKitIfAvailable(with snapshot: BurnLiveSnapshot) {
         #if canImport(ActivityKit) && compiler(>=6.4.2)
         if #available(macOS 27.3, *), let session = activityKitActor as? BurnActivityKitSession {
-            Task {
+            enqueueActivityKitWork {
                 await session.update(with: snapshot)
             }
         }
@@ -337,7 +464,8 @@ final class BurnLiveActivityController {
         #if canImport(ActivityKit) && compiler(>=6.4.2)
         if #available(macOS 27.3, *), let session = activityKitActor as? BurnActivityKitSession {
             isActivityKitActive = false
-            Task {
+            activeActivityKitCount = 0
+            enqueueActivityKitWork {
                 await session.end(with: snapshot)
             }
         }

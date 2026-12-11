@@ -1,6 +1,10 @@
 .build/
 dist/
 .swiftpm/
+DerivedData/
+xcuserdata/
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/xcuserdata/
 .env
 .env.*
 !.env.example

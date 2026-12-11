@@ -1,5 +1,5 @@
 import Foundation
-import HoloDiscCore
+import HoloDiscLiveActivityModel
 import SwiftUI
 import WidgetKit
 #if canImport(ActivityKit) && compiler(>=6.4.2)
@@ -9,7 +9,9 @@ import ActivityKit
 @main
 struct HoloDiscLiveActivityBundle: WidgetBundle {
     var body: some Widget {
-        #if canImport(ActivityKit) && compiler(>=6.4.2)
+        #if HOLODISC_NATIVE_LIVE_ACTIVITY_EXT
+        BurnLiveActivityWidget()
+        #elseif canImport(ActivityKit) && compiler(>=6.4.2)
         if #available(macOS 27.3, *) {
             BurnLiveActivityWidget()
         }
@@ -17,13 +19,16 @@ struct HoloDiscLiveActivityBundle: WidgetBundle {
     }
 }
 
-#if canImport(ActivityKit) && compiler(>=6.4.2)
+#if HOLODISC_NATIVE_LIVE_ACTIVITY_EXT || (canImport(ActivityKit) && compiler(>=6.4.2))
 @available(macOS 27.3, *)
 struct BurnLiveActivityWidget: Widget {
+    private static let burnMonitorURL = URL(string: "holodisc://burn-monitor")
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: BurnActivityAttributes.self) { context in
             BurnLiveActivityBannerView(context: context)
-                .activityBackgroundTint(Color.black.opacity(0.82))
+                .widgetURL(Self.burnMonitorURL)
+                .activityBackgroundTint(Color.black.opacity(0.84))
                 .activitySystemActionForegroundColor(.cyan)
         } dynamicIsland: { context in
             DynamicIsland {
@@ -48,6 +53,7 @@ struct BurnLiveActivityWidget: Widget {
                         Text("\(context.state.percent)%")
                             .font(.system(size: 15, weight: .semibold).monospacedDigit())
                             .foregroundStyle(statusColor(for: context.state))
+                            .contentTransition(.numericText())
                         etaText(context: context)
                             .font(.system(size: 11, weight: .medium).monospacedDigit())
                             .foregroundStyle(.secondary)
@@ -64,8 +70,14 @@ struct BurnLiveActivityWidget: Widget {
                                 elapsedText(context: context)
                             }
                             Spacer()
-                            Text(String(format: "r %.1f mm · %.1f MB/s", context.state.radiusMm, context.state.throughputMBs))
-                                .foregroundStyle(.secondary)
+                            if context.state.throughputMBs > 0 && !context.state.isTerminal {
+                                Text(String(format: "r %.1f mm · %.1f MB/s", context.state.radiusMm, context.state.throughputMBs))
+                                    .foregroundStyle(.secondary)
+                            } else {
+                                Text(context.attributes.driveName)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                         .font(.system(size: 11).monospacedDigit())
                     }
@@ -78,6 +90,7 @@ struct BurnLiveActivityWidget: Widget {
                         .foregroundStyle(statusColor(for: context.state))
                     Text("\(context.state.percent)%")
                         .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                        .contentTransition(.numericText())
                 }
             } compactTrailing: {
                 compactETAText(context: context)
@@ -88,6 +101,7 @@ struct BurnLiveActivityWidget: Widget {
                     .foregroundStyle(statusColor(for: context.state))
             }
             .keylineTint(statusColor(for: context.state))
+            .widgetURL(Self.burnMonitorURL)
         }
     }
 
@@ -106,7 +120,7 @@ struct BurnLiveActivityWidget: Widget {
     @ViewBuilder
     private func elapsedText(context: ActivityViewContext<BurnActivityAttributes>) -> some View {
         if context.state.isTerminal {
-            Text(BurnETATracker.formatElapsed(context.state.elapsedSeconds))
+            Text(BurnTimeFormatting.formatElapsed(context.state.elapsedSeconds))
         } else {
             Text(context.attributes.startedAt, style: .timer)
         }
@@ -120,6 +134,7 @@ struct BurnLiveActivityWidget: Widget {
             Text("Failed")
         } else if let endDate = context.state.estimatedEndDate, endDate > Date() {
             Text(timerInterval: context.attributes.startedAt...endDate, countsDown: true)
+                .contentTransition(.numericText(countsDown: true))
         } else if let rem = context.state.estimatedRemainingSeconds {
             Text(BurnLiveActivityFormatter.compactRemaining(rem) + " left")
         } else {
@@ -135,12 +150,14 @@ struct BurnLiveActivityWidget: Widget {
             Text("Err")
         } else if let endDate = context.state.estimatedEndDate, endDate > Date() {
             Text(timerInterval: context.attributes.startedAt...endDate, countsDown: true)
-                .frame(maxWidth: 46, alignment: .trailing)
+                .contentTransition(.numericText(countsDown: true))
+                .monospacedDigit()
         } else if let rem = context.state.estimatedRemainingSeconds {
             Text(BurnLiveActivityFormatter.compactRemaining(rem))
         } else {
             Text(context.attributes.startedAt, style: .timer)
-                .frame(maxWidth: 46, alignment: .trailing)
+                .contentTransition(.numericText())
+                .monospacedDigit()
         }
     }
 }
@@ -178,6 +195,7 @@ private struct BurnLiveActivityBannerView: View {
                 Text("\(context.state.percent)%")
                     .font(.system(size: 18, weight: .bold).monospacedDigit())
                     .foregroundStyle(accentColor)
+                    .contentTransition(.numericText())
             }
 
             ProgressView(value: context.state.fraction)
@@ -188,7 +206,7 @@ private struct BurnLiveActivityBannerView: View {
                     Text("Duration")
                         .foregroundStyle(.secondary)
                     if context.state.isTerminal {
-                        Text(BurnETATracker.formatElapsed(context.state.elapsedSeconds))
+                        Text(BurnTimeFormatting.formatElapsed(context.state.elapsedSeconds))
                             .fontWeight(.medium)
                     } else {
                         Text(context.attributes.startedAt, style: .timer)
@@ -210,6 +228,7 @@ private struct BurnLiveActivityBannerView: View {
                     } else if let endDate = context.state.estimatedEndDate, endDate > Date() {
                         Text(timerInterval: context.attributes.startedAt...endDate, countsDown: true)
                             .fontWeight(.medium)
+                            .contentTransition(.numericText(countsDown: true))
                     } else if let rem = context.state.estimatedRemainingSeconds {
                         Text(BurnLiveActivityFormatter.compactRemaining(rem) + " left")
                             .fontWeight(.medium)

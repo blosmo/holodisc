@@ -6,14 +6,15 @@ import CosmoFeedbackUI
 import HoloDiscCore
 import SwiftUI
 
-@main
-struct HoloDiscApp: App {
+public struct HoloDiscApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = StudioModel.shared
     @State private var appearance = AppearanceManager.shared
     @State private var installer = AppInstallCoordinator.shared
 
-    var body: some Scene {
+    public init() {}
+
+    public var body: some Scene {
         // One studio, one window. A unique `Window` (not a `WindowGroup`): opening a project
         // from Finder must not put a second window onto the same model.
         Window("HoloDisc", id: "studio") {
@@ -174,9 +175,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Finder double-click / "Open With" / Dock drop: `.holodisc` projects
-    /// open, everything else is imported into the open project.
+    /// open, `holodisc://` URLs route to in-app panels, and files import into the open project.
     func application(_ application: NSApplication, open urls: [URL]) {
-        MainActor.assumeIsolated { StudioModel.shared.importFiles(urls) }
+        MainActor.assumeIsolated {
+            var fileURLs: [URL] = []
+            for url in urls {
+                if url.scheme?.lowercased() == "holodisc" {
+                    handleDeepLink(url)
+                } else {
+                    fileURLs.append(url)
+                }
+            }
+            if !fileURLs.isEmpty {
+                StudioModel.shared.importFiles(fileURLs)
+            }
+        }
+    }
+
+    @MainActor
+    private func handleDeepLink(_ url: URL) {
+        NSApp.activate(ignoringOtherApps: true)
+        let host = (url.host() ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let path = url.path().trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        let target = host.isEmpty ? path : host
+        if target.isEmpty || target == "burn-monitor" {
+            if !StudioModel.shared.showHome || StudioModel.shared.hasBurnSession {
+                StudioModel.shared.showBurnSheet = true
+            }
+        }
+    }
+
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        if userActivity.activityType == "NSUserActivityTypeLiveActivity" || userActivity.activityType.localizedCaseInsensitiveContains("LiveActivity") {
+            MainActor.assumeIsolated {
+                if let url = URL(string: "holodisc://burn-monitor") {
+                    handleDeepLink(url)
+                }
+            }
+            return true
+        }
+        return false
     }
 
     /// Set when the user explicitly chooses "Quit Without Saving" after a failed flush.

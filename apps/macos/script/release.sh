@@ -22,20 +22,6 @@ WORK_DIR="$(mktemp -d /tmp/holodisc-release.XXXXXX)"
 cleanup() { rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
 
-echo "▸ Building Release HoloDisc.app"
-"$ROOT_DIR/script/build_and_run.sh" --build-only --release
-
-VERSION="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/Info.plist")"
-ARCH="$(uname -m)"
-PKG_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.pkg"
-DMG_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.dmg"
-DMG_ALIAS_NAME="HoloDisc-macOS.dmg"
-ZIP_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.zip"
-PKG_PATH="$DIST_DIR/$PKG_NAME"
-DMG_PATH="$DIST_DIR/$DMG_NAME"
-DMG_ALIAS_PATH="$DIST_DIR/$DMG_ALIAS_NAME"
-ZIP_PATH="$DIST_DIR/$ZIP_NAME"
-
 if [ -z "${DEVELOPER_ID_APP:-}" ] && [ "${HOLODISC_SKIP_SIGN:-0}" != "1" ]; then
   DEVELOPER_ID_APP="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Developer ID Application:/{print $2; exit}' || true)"
 fi
@@ -48,11 +34,54 @@ if [ -z "${NOTARY_PROFILE:-}" ] && [ -n "${DEVELOPER_ID_APP:-}" ] && [ "${HOLODI
   fi
 fi
 
+echo "▸ Building Release HoloDisc.app"
+if [ -z "${DEVELOPER_ID_APP:-}" ]; then
+  # Public GitHub DMGs without Developer ID must remain ad-hoc signed rather than
+  # embedding a personal Apple Development provisioning profile (which AMFI blocks on other Macs).
+  HOLODISC_SIGN_IDENTITY="-" "$ROOT_DIR/script/build_and_run.sh" --build-only --release
+else
+  HOLODISC_SIGN_IDENTITY="$DEVELOPER_ID_APP" "$ROOT_DIR/script/build_and_run.sh" --build-only --release
+fi
+
+VERSION="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$APP_BUNDLE/Contents/Info.plist")"
+ARCH="$(uname -m)"
+PKG_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.pkg"
+DMG_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.dmg"
+DMG_ALIAS_NAME="HoloDisc-macOS.dmg"
+ZIP_NAME="HoloDisc-${VERSION}-macOS-${ARCH}.zip"
+PKG_PATH="$DIST_DIR/$PKG_NAME"
+DMG_PATH="$DIST_DIR/$DMG_NAME"
+DMG_ALIAS_PATH="$DIST_DIR/$DMG_ALIAS_NAME"
+ZIP_PATH="$DIST_DIR/$ZIP_NAME"
+
+has_dev_id_runtime_sig() {
+  local target="$1"
+  local info
+  info="$(codesign -dvv "$target" 2>&1 || true)"
+  [[ "$info" == *"Authority=$DEVELOPER_ID_APP"* ]] \
+    && [[ "$info" == *"(runtime)"* ]] \
+    && [[ "$info" == *"Timestamp="* ]]
+}
+
 if [ -n "${DEVELOPER_ID_APP:-}" ]; then
-  echo "▸ Signing HoloDisc.app with Developer ID ($DEVELOPER_ID_APP, Hardened Runtime + timestamp)"
   EXT_BUNDLE="$APP_BUNDLE/Contents/PlugIns/HoloDiscLiveActivity.appex"
-  if [ -d "$EXT_BUNDLE" ]; then
-    cat > "$WORK_DIR/live-activity.entitlements" <<'PLIST'
+  MCP_BINARY="$APP_BUNDLE/Contents/MacOS/holodisc-mcp"
+  ALREADY_SIGNED=0
+  if has_dev_id_runtime_sig "$APP_BUNDLE" \
+     && { [ ! -d "$EXT_BUNDLE" ] || has_dev_id_runtime_sig "$EXT_BUNDLE"; } \
+     && { [ ! -f "$MCP_BINARY" ] || has_dev_id_runtime_sig "$MCP_BINARY"; }; then
+    ALREADY_SIGNED=1
+  fi
+
+  if [ "$ALREADY_SIGNED" -eq 1 ]; then
+    echo "▸ Verified Developer ID + Hardened Runtime signature on HoloDisc.app ($DEVELOPER_ID_APP)"
+    codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+  else
+    echo "▸ Signing HoloDisc.app with Developer ID ($DEVELOPER_ID_APP, Hardened Runtime + timestamp)"
+    if [ -d "$EXT_BUNDLE" ]; then
+      EXT_ENTS="$WORK_DIR/live-activity.entitlements"
+      if ! codesign -d --entitlements :- "$EXT_BUNDLE" > "$EXT_ENTS" 2>/dev/null || [ ! -s "$EXT_ENTS" ]; then
+        cat > "$EXT_ENTS" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -62,22 +91,26 @@ if [ -n "${DEVELOPER_ID_APP:-}" ]; then
 </dict>
 </plist>
 PLIST
-    codesign --force --options runtime --timestamp \
-      --entitlements "$WORK_DIR/live-activity.entitlements" \
-      --sign "$DEVELOPER_ID_APP" "$EXT_BUNDLE"
+      fi
+      codesign --force --options runtime --timestamp \
+        --entitlements "$EXT_ENTS" \
+        --sign "$DEVELOPER_ID_APP" "$EXT_BUNDLE"
+    fi
+    if [ -f "$MCP_BINARY" ]; then
+      codesign --force --options runtime --timestamp \
+        --sign "$DEVELOPER_ID_APP" "$MCP_BINARY"
+    fi
+    APP_SIGN_ARGS=(--force --options runtime --timestamp)
+    APP_ENTS="$WORK_DIR/app.entitlements"
+    if codesign -d --entitlements :- "$APP_BUNDLE" > "$APP_ENTS" 2>/dev/null && [ -s "$APP_ENTS" ]; then
+      APP_SIGN_ARGS+=(--entitlements "$APP_ENTS")
+    elif [ -f "$ROOT_DIR/../../../packages/feedback-swift/Package.swift" ] && [ -f "$ROOT_DIR/script/HoloDisc.entitlements" ]; then
+      APP_SIGN_ARGS+=(--entitlements "$ROOT_DIR/script/HoloDisc.entitlements")
+    fi
+    codesign "${APP_SIGN_ARGS[@]}" \
+      --sign "$DEVELOPER_ID_APP" "$APP_BUNDLE"
+    codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
   fi
-  MCP_BINARY="$APP_BUNDLE/Contents/MacOS/holodisc-mcp"
-  if [ -f "$MCP_BINARY" ]; then
-    codesign --force --options runtime --timestamp \
-      --sign "$DEVELOPER_ID_APP" "$MCP_BINARY"
-  fi
-  APP_SIGN_ARGS=(--force --options runtime --timestamp)
-  if [ -f "$ROOT_DIR/../../../packages/feedback-swift/Package.swift" ] && [ -f "$ROOT_DIR/script/HoloDisc.entitlements" ]; then
-    APP_SIGN_ARGS+=(--entitlements "$ROOT_DIR/script/HoloDisc.entitlements")
-  fi
-  codesign "${APP_SIGN_ARGS[@]}" \
-    --sign "$DEVELOPER_ID_APP" "$APP_BUNDLE"
-  codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
 else
   echo "▸ Using ad-hoc signature (set DEVELOPER_ID_APP for Developer ID distribution)"
 fi

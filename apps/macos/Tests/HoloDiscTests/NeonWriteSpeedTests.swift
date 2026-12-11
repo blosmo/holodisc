@@ -71,11 +71,20 @@ struct NeonWriteSpeedTests {
     @Test func perClusterSpiralMathMatchesExactGeometryAcrossDisc() {
         for preset in BluRayMediaPreset.allCases {
             let spiral = BluRaySpiralGeometry(preset: preset)
-            let testClusters = [0, 1, 64, 1024, 56_000, 190_928, 300_000, BD.clustersPerLayer - 2, BD.clustersPerLayer - 1]
+            let totalClusters = preset.isDVD ? DVD.clustersPerLayer : BD.clustersPerLayer
+            let bitsPerCluster = Double(preset.isDVD ? DVD.channelBitsPerClusterPair : BD.channelBitsPerRUB)
+            let testClusters = [
+                0, 1, 64, 1024,
+                totalClusters / 6,
+                totalClusters / 2,
+                (totalClusters * 3) / 4,
+                totalClusters - 2,
+                totalClusters - 1,
+            ]
             var maxRadialErrMm = 0.0
             var maxAngularErrRad = 0.0
             for c in testClusters {
-                let clusterBit = Double(c) * Double(BD.channelBitsPerRUB)
+                let clusterBit = Double(c) * bitsPerCluster
                 let (r0c, th0c) = spiral.point(atChannelBit: clusterBit)
                 for f in stride(from: 0, to: BluRayPayloadLayout.recordingFrames, by: 9) {
                     let frameBit = BluRayPayloadLayout.frameBaseChannelBits[f]
@@ -83,7 +92,7 @@ struct NeonWriteSpeedTests {
                     var rFast = 0.0
                     var thFast = 0.0
                     hd_spiral_eval_offset(r0c, th0c, spiral.r0, spiral.r1, spiral.b,
-                                          frameBit * BD.channelBitLengthMm, &rFast, &thFast)
+                                          frameBit * spiral.channelBitLengthMm, &rFast, &thFast)
                     maxRadialErrMm = max(maxRadialErrMm, abs(rFast - rRef))
                     maxAngularErrRad = max(maxAngularErrRad, abs(thFast - thRef))
                 }

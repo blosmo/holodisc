@@ -2452,8 +2452,13 @@ final class StudioModel {
             self.burnPreparing = false
 
             let targetKBs = speed.resolvedKilobytesPerSecond(probe: self.driveProbe)
-            let simulated: Double? = drive.isVirtual && writer.plan.totalClusters <= 4096
-                ? Double(targetKBs) / 1000 * 4 : nil
+            let simulated: Double?
+            if drive.isVirtual && ProcessInfo.processInfo.environment["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1" {
+                simulated = 12.0
+            } else {
+                simulated = drive.isVirtual && writer.plan.totalClusters <= 4096
+                    ? Double(targetKBs) / 1000 * 4 : nil
+            }
             let stream = await self.burner.burn(.writer(writer), drive: drive, speed: speed, simulatedMBs: simulated)
             if Task.isCancelled { await self.burner.cancel() }
             for await p in stream {

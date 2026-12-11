@@ -3,6 +3,38 @@ import Foundation
 import ActivityKit
 #endif
 
+// MARK: - Burn Duration & ETA Formatting
+
+/// Shared elapsed/remaining duration formatting reused by both `HoloDiscCore`
+/// and the lightweight `HoloDiscLiveActivity` widget extension.
+public enum BurnTimeFormatting {
+    /// Default Blu-ray inner program-area radius (`BD.innerRadiusMm`).
+    public static let defaultInnerRadiusMm = 24.0
+
+    /// `"< 1 s left"`, `"~38 s left"`, `"~4 min 12 s left"`, `"~1 h 15 min left"`.
+    public static func formatRemaining(_ seconds: Double) -> String {
+        guard seconds.isFinite else { return "Estimating ETA…" }
+        guard seconds >= 1 else { return "< 1 s left" }
+        let capped = min(seconds, 359_940)
+        let whole = Int(capped.rounded())
+        if whole < 60 { return "~\(whole) s left" }
+        if whole < 3600 {
+            let (minutes, rest) = (whole / 60, whole % 60)
+            return rest == 0 ? "~\(minutes) min left" : "~\(minutes) min \(rest) s left"
+        }
+        let totalMinutes = Int((capped / 60).rounded())
+        let (hours, minutes) = (totalMinutes / 60, totalMinutes % 60)
+        return minutes == 0 ? "~\(hours) h left" : "~\(hours) h \(minutes) min left"
+    }
+
+    /// Clock-style elapsed time: `"0:42"`, `"12:07"`, `"1:05:12"`.
+    public static func formatElapsed(_ seconds: Double) -> String {
+        let whole = seconds.isFinite ? Int(max(0, min(seconds, 359_999))) : 0
+        let (hours, minutes, rest) = (whole / 3600, whole / 60 % 60, whole % 60)
+        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+    }
+}
+
 // MARK: - Platform-Neutral Burn Live Snapshot
 
 /// Normalized, Sendable snapshot of an active or terminal BD-R burn used by
@@ -44,7 +76,7 @@ public struct BurnLiveSnapshot: Sendable, Equatable, Codable {
         fraction: Double = 0,
         clustersWritten: Int = 0,
         totalClusters: Int = 0,
-        radiusMm: Double = BD.innerRadiusMm,
+        radiusMm: Double = BurnTimeFormatting.defaultInnerRadiusMm,
         throughputMBs: Double = 0,
         elapsedSeconds: Double = 0,
         estimatedRemainingSeconds: Double? = nil,
@@ -76,106 +108,6 @@ public struct BurnLiveSnapshot: Sendable, Equatable, Codable {
 
     public var percent: Int {
         Int((min(1, max(0, fraction)) * 100).rounded())
-    }
-
-    /// Builds a live snapshot from `BurnProgress` and wall-clock reference `now`.
-    public static func from(
-        progress: BurnProgress?,
-        projectTitle: String,
-        driveName: String,
-        isVirtual: Bool,
-        speedLabel: String,
-        isPreparing: Bool,
-        startedAt: Date,
-        initialEstimatedSeconds: Double?,
-        now: Date = Date()
-    ) -> BurnLiveSnapshot {
-        let title = projectTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? "Untitled Disc" : projectTitle
-
-        guard let p = progress else {
-            let elapsed = max(0, now.timeIntervalSince(startedAt))
-            let rem = initialEstimatedSeconds.map { max(1, $0 - elapsed) }
-            let end = rem.map { now.addingTimeInterval($0) }
-            return BurnLiveSnapshot(
-                projectTitle: title,
-                driveName: driveName,
-                isVirtual: isVirtual,
-                speedLabel: speedLabel,
-                stageLabel: isPreparing ? "Preparing Disc" : "Starting",
-                isPreparing: isPreparing,
-                fraction: 0,
-                elapsedSeconds: elapsed,
-                estimatedRemainingSeconds: rem,
-                startedAt: startedAt,
-                estimatedEndDate: end
-            )
-        }
-
-        let stageLabel: String
-        var isCompleted = false
-        var isFailed = false
-        var isCancelled = false
-        var errorMessage: String?
-
-        switch p.stage {
-        case .probing: stageLabel = "Probing Drive"
-        case .settingSpeed: stageLabel = "Setting \(speedLabel)"
-        case .calibrating: stageLabel = "Calibrating Laser"
-        case .writing: stageLabel = isVirtual ? "Dry-Run Writing" : "Burning"
-        case .synchronizing: stageLabel = "Syncing Buffer"
-        case .closingTrack: stageLabel = "Closing Track"
-        case .finalizing: stageLabel = "Finalizing Disc"
-        case .completed:
-            stageLabel = isVirtual ? "Dry-Run Complete" : "Burn Complete"
-            isCompleted = true
-        case .cancelled:
-            stageLabel = "Cancelled"
-            isCancelled = true
-        case .failed(let msg):
-            stageLabel = "Burn Failed"
-            isFailed = true
-            errorMessage = msg
-        }
-
-        let liveElapsed = p.elapsedSeconds > 0 ? p.elapsedSeconds : max(0, now.timeIntervalSince(startedAt))
-        let remaining: Double?
-        if p.stage.isTerminal {
-            remaining = isCompleted ? 0 : nil
-        } else if let tracked = p.estimatedRemainingSeconds, tracked.isFinite {
-            remaining = max(0, tracked)
-        } else if let fallback = initialEstimatedSeconds, fallback.isFinite {
-            remaining = max(1, fallback - liveElapsed)
-        } else {
-            remaining = nil
-        }
-        let endDate = remaining.flatMap { rem -> Date? in
-            guard !p.stage.isTerminal, rem > 0 else { return nil }
-            return now.addingTimeInterval(rem)
-        }
-
-        return BurnLiveSnapshot(
-            projectTitle: title,
-            driveName: driveName,
-            isVirtual: isVirtual,
-            speedLabel: speedLabel,
-            stageLabel: stageLabel,
-            isPreparing: false,
-            isTerminal: p.stage.isTerminal,
-            isCompleted: isCompleted,
-            isFailed: isFailed,
-            isCancelled: isCancelled,
-            fraction: isCompleted ? 1.0 : p.fraction,
-            clustersWritten: p.clustersWritten,
-            totalClusters: p.totalClusters,
-            radiusMm: p.radiusMm,
-            throughputMBs: p.recentThroughputMBs > 0 ? p.recentThroughputMBs : p.throughputMBs,
-            elapsedSeconds: liveElapsed,
-            estimatedRemainingSeconds: remaining,
-            startedAt: startedAt,
-            estimatedEndDate: endDate,
-            errorMessage: errorMessage
-        )
     }
 }
 
@@ -213,7 +145,7 @@ public enum BurnLiveActivityFormatter {
     public static let openMonitorActionID = "org.holodisc.action.openBurnMonitor"
 
     /// Compact remaining duration for tight Menu Bar & Dynamic Island trailing slots:
-    /// `"<1m"`, `"19m"`, `"1h 12m"`.
+    /// `"42s"`, `"19m"`, `"1h"`, `"1h 12m"`.
     public static func compactRemaining(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "…" }
         if seconds < 60 { return "\(max(1, Int(seconds.rounded())))s" }
@@ -227,7 +159,7 @@ public enum BurnLiveActivityFormatter {
     /// Concise Menu Bar pill label showing progress and remaining ETA (or elapsed duration).
     public static func menuBarLabel(for snapshot: BurnLiveSnapshot) -> String {
         if snapshot.isCompleted {
-            return "Done · \(BurnETATracker.formatElapsed(snapshot.elapsedSeconds))"
+            return "Done · \(BurnTimeFormatting.formatElapsed(snapshot.elapsedSeconds))"
         }
         if snapshot.isFailed { return "Burn Failed" }
         if snapshot.isCancelled { return "Cancelled" }
@@ -240,10 +172,10 @@ public enum BurnLiveActivityFormatter {
         if let rem = snapshot.estimatedRemainingSeconds, rem > 0 {
             return "\(snapshot.percent)% · \(compactRemaining(rem)) left"
         }
-        return "\(snapshot.percent)% · \(BurnETATracker.formatElapsed(snapshot.elapsedSeconds))"
+        return "\(snapshot.percent)% · \(BurnTimeFormatting.formatElapsed(snapshot.elapsedSeconds))"
     }
 
-    /// Wall-clock completion estimate string (e.g. `"Finishes ~7:24 PM"`).
+    /// Wall-clock completion estimate string (e.g. `"ETA 7:24 PM"`).
     public static func finishClockLabel(for endDate: Date?, locale: Locale = .current, timeZone: TimeZone = .current) -> String? {
         guard let endDate else { return nil }
         let fmt = DateFormatter()
@@ -274,7 +206,7 @@ public enum BurnLiveActivityFormatter {
     /// Builds the native macOS notification payload for a terminal burn state.
     public static func terminalNotification(for snapshot: BurnLiveSnapshot) -> BurnNotificationPayload? {
         guard snapshot.isTerminal else { return nil }
-        let elapsed = BurnETATracker.formatElapsed(snapshot.elapsedSeconds)
+        let elapsed = BurnTimeFormatting.formatElapsed(snapshot.elapsedSeconds)
         if snapshot.isCompleted {
             let title = snapshot.isVirtual ? "Virtual Dry-Run Complete" : "HoloDisc Burn Complete"
             let subtitle = "\(snapshot.projectTitle) · \(elapsed)"

@@ -1,0 +1,665 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		067F8CDE117A176AD98BBE5D /* HoloDiscCore in Frameworks */ = {isa = PBXBuildFile; productRef = 7BA3B449A8789B24ABC83CF5 /* HoloDiscCore */; };
+		144D00CAF7FE2A77549C6522 /* SwiftUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7ADAD106AB26763879C5A7F4 /* SwiftUI.framework */; };
+		42184A1D9AEA542AD10675F5 /* HoloDiscLiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C9BE0615E56ECF66F16FB9 /* HoloDiscLiveActivityBundle.swift */; };
+		6139D17D50F5140BC48F54A9 /* HoloDiscLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A178065F9B1BA823E80853EE /* HoloDiscLiveActivity.appex */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		64E0634C2289E7CCC0B307BF /* HoloDiscAppMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A742D0AA32315FF81E54B04 /* HoloDiscAppMain.swift */; };
+		715D9540D83FE85D188B79A5 /* HoloDiscLiveActivityModel in Frameworks */ = {isa = PBXBuildFile; productRef = 9EA6D2EF3B5D2BB76B6026CF /* HoloDiscLiveActivityModel */; };
+		B7DB37075A1C26BD567F4288 /* WidgetKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 01888E99106FAC23D07EF525 /* WidgetKit.framework */; };
+		D6031FBD2AAB033F35E62B07 /* ActivityKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 999BB7DA14FE940D11CCAB8A /* ActivityKit.framework */; };
+		EB72A90D511CC92C996DC2E5 /* HoloDiscMCPMain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22A8A04C09AE392D0876E040 /* HoloDiscMCPMain.swift */; };
+		EDE289D57D58F16A58BEF660 /* HoloDiscStudio in Frameworks */ = {isa = PBXBuildFile; productRef = C8A9E9C88E4A6474A74FF7DA /* HoloDiscStudio */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		71C349F1E2AEF85F0E3E0289 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A66F4C4444EED4D1C2E176EF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D3D104D9CA8FA9DC9C44CD56;
+			remoteInfo = HoloDiscMCP;
+		};
+		84DABE31463518FCCB33A915 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A66F4C4444EED4D1C2E176EF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 2F9B1A86FB11882A4294C55E;
+			remoteInfo = HoloDiscLiveActivity;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		62D244025F789B54DC6FA1F0 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				6139D17D50F5140BC48F54A9 /* HoloDiscLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		01888E99106FAC23D07EF525 /* WidgetKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WidgetKit.framework; path = System/Library/Frameworks/WidgetKit.framework; sourceTree = SDKROOT; };
+		22A8A04C09AE392D0876E040 /* HoloDiscMCPMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoloDiscMCPMain.swift; sourceTree = "<group>"; };
+		4A742D0AA32315FF81E54B04 /* HoloDiscAppMain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoloDiscAppMain.swift; sourceTree = "<group>"; };
+		4F9BE8432986FDC16DD90F0E /* HoloDiscMCP */ = {isa = PBXFileReference; includeInIndex = 0; path = HoloDiscMCP; sourceTree = BUILT_PRODUCTS_DIR; };
+		7ADAD106AB26763879C5A7F4 /* SwiftUI.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftUI.framework; path = System/Library/Frameworks/SwiftUI.framework; sourceTree = SDKROOT; };
+		837DE405C97CFAFD21D2AA85 /* macos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = macos; path = ..; sourceTree = SOURCE_ROOT; };
+		999BB7DA14FE940D11CCAB8A /* ActivityKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ActivityKit.framework; path = System/Library/Frameworks/ActivityKit.framework; sourceTree = SDKROOT; };
+		A178065F9B1BA823E80853EE /* HoloDiscLiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = HoloDiscLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		B7A98B214033E75D9AD26202 /* HoloDisc.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = HoloDisc.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D1C9BE0615E56ECF66F16FB9 /* HoloDiscLiveActivityBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoloDiscLiveActivityBundle.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		5FEF4BB20E628D768E6DCA4D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				715D9540D83FE85D188B79A5 /* HoloDiscLiveActivityModel in Frameworks */,
+				144D00CAF7FE2A77549C6522 /* SwiftUI.framework in Frameworks */,
+				B7DB37075A1C26BD567F4288 /* WidgetKit.framework in Frameworks */,
+				D6031FBD2AAB033F35E62B07 /* ActivityKit.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		8A315518BBA07C6B1E4F11C8 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EDE289D57D58F16A58BEF660 /* HoloDiscStudio in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DD0A6ACEFAC62DD04ED7856E /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				067F8CDE117A176AD98BBE5D /* HoloDiscCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		18E917F34DFF6567DCB47D63 /* HoloDiscLiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				D1C9BE0615E56ECF66F16FB9 /* HoloDiscLiveActivityBundle.swift */,
+			);
+			path = HoloDiscLiveActivity;
+			sourceTree = "<group>";
+		};
+		2B6A10A30DF3E5EF44743F0B /* HoloDiscMCP */ = {
+			isa = PBXGroup;
+			children = (
+				22A8A04C09AE392D0876E040 /* HoloDiscMCPMain.swift */,
+			);
+			path = HoloDiscMCP;
+			sourceTree = "<group>";
+		};
+		2F907571E4CC0C455EB2A89B /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				18E917F34DFF6567DCB47D63 /* HoloDiscLiveActivity */,
+				2B6A10A30DF3E5EF44743F0B /* HoloDiscMCP */,
+			);
+			path = Sources;
+			sourceTree = "<group>";
+		};
+		46D605EBBAD8202B9EF75D5C /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				999BB7DA14FE940D11CCAB8A /* ActivityKit.framework */,
+				7ADAD106AB26763879C5A7F4 /* SwiftUI.framework */,
+				01888E99106FAC23D07EF525 /* WidgetKit.framework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		4D52A5C53DDCE56E5E88AE1D /* Packages */ = {
+			isa = PBXGroup;
+			children = (
+				837DE405C97CFAFD21D2AA85 /* macos */,
+			);
+			name = Packages;
+			sourceTree = "<group>";
+		};
+		6F52FD1D0083D1EF6E413577 = {
+			isa = PBXGroup;
+			children = (
+				A91D34B172B4C48D84F5345B /* HoloDiscApp */,
+				DA8BC011624BE95082A6C469 /* macos */,
+				4D52A5C53DDCE56E5E88AE1D /* Packages */,
+				46D605EBBAD8202B9EF75D5C /* Frameworks */,
+				9942388CD04C5DED8784A6DF /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		9942388CD04C5DED8784A6DF /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				B7A98B214033E75D9AD26202 /* HoloDisc.app */,
+				A178065F9B1BA823E80853EE /* HoloDiscLiveActivity.appex */,
+				4F9BE8432986FDC16DD90F0E /* HoloDiscMCP */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A91D34B172B4C48D84F5345B /* HoloDiscApp */ = {
+			isa = PBXGroup;
+			children = (
+				4A742D0AA32315FF81E54B04 /* HoloDiscAppMain.swift */,
+			);
+			path = HoloDiscApp;
+			sourceTree = "<group>";
+		};
+		DA8BC011624BE95082A6C469 /* macos */ = {
+			isa = PBXGroup;
+			children = (
+				2F907571E4CC0C455EB2A89B /* Sources */,
+			);
+			name = macos;
+			path = ..;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		2F9B1A86FB11882A4294C55E /* HoloDiscLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 57058A24D7132C935F213AD8 /* Build configuration list for PBXNativeTarget "HoloDiscLiveActivity" */;
+			buildPhases = (
+				516838FC56A585236170F252 /* Sources */,
+				5FEF4BB20E628D768E6DCA4D /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HoloDiscLiveActivity;
+			packageProductDependencies = (
+				9EA6D2EF3B5D2BB76B6026CF /* HoloDiscLiveActivityModel */,
+			);
+			productName = HoloDiscLiveActivity;
+			productReference = A178065F9B1BA823E80853EE /* HoloDiscLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
+		BA50DDB9EB350CF3175B620F /* HoloDisc */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 090173989CEF9461B504F7F2 /* Build configuration list for PBXNativeTarget "HoloDisc" */;
+			buildPhases = (
+				3F30C771EEE65873B7512CC4 /* Sources */,
+				CF3644D145D1FA28E6A448AD /* Bundle Icon Composer & MCP CLI */,
+				8A315518BBA07C6B1E4F11C8 /* Frameworks */,
+				62D244025F789B54DC6FA1F0 /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				F8E8ADEC750D736FCFEBFA73 /* PBXTargetDependency */,
+				D2F251A5A3B824938509E063 /* PBXTargetDependency */,
+			);
+			name = HoloDisc;
+			packageProductDependencies = (
+				C8A9E9C88E4A6474A74FF7DA /* HoloDiscStudio */,
+			);
+			productName = HoloDisc;
+			productReference = B7A98B214033E75D9AD26202 /* HoloDisc.app */;
+			productType = "com.apple.product-type.application";
+		};
+		D3D104D9CA8FA9DC9C44CD56 /* HoloDiscMCP */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0E5052AE937946FF468E405 /* Build configuration list for PBXNativeTarget "HoloDiscMCP" */;
+			buildPhases = (
+				BDA3408D613DEADB9A4644E6 /* Sources */,
+				DD0A6ACEFAC62DD04ED7856E /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = HoloDiscMCP;
+			packageProductDependencies = (
+				7BA3B449A8789B24ABC83CF5 /* HoloDiscCore */,
+			);
+			productName = HoloDiscMCP;
+			productReference = 4F9BE8432986FDC16DD90F0E /* HoloDiscMCP */;
+			productType = "com.apple.product-type.tool";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A66F4C4444EED4D1C2E176EF /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					2F9B1A86FB11882A4294C55E = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					BA50DDB9EB350CF3175B620F = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					D3D104D9CA8FA9DC9C44CD56 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = EB9C7C55A45EDEB29B918A85 /* Build configuration list for PBXProject "HoloDisc" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 6F52FD1D0083D1EF6E413577;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				96F70E0FA1FD88E0A62C3DA4 /* XCLocalSwiftPackageReference ".." */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 9942388CD04C5DED8784A6DF /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				BA50DDB9EB350CF3175B620F /* HoloDisc */,
+				2F9B1A86FB11882A4294C55E /* HoloDiscLiveActivity */,
+				D3D104D9CA8FA9DC9C44CD56 /* HoloDiscMCP */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		CF3644D145D1FA28E6A448AD /* Bundle Icon Composer & MCP CLI */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle Icon Composer & MCP CLI";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -euo pipefail\nMACOS_ROOT=\"${SRCROOT}/..\"\nRES_DIR=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nEXEC_DIR=\"${TARGET_BUILD_DIR}/${EXECUTABLE_FOLDER_PATH}\"\nmkdir -p \"${RES_DIR}/AppIcons\" \"${EXEC_DIR}\"\n\nif [ -d \"${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons\" ]; then\n  cp -f \"${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/\"*.png \"${RES_DIR}/AppIcons/\"\nfi\n\nICON_COMPOSER_SRC=\"${MACOS_ROOT}/Design/AppIcons/04-Cute-Cat-Scan-BDR.icon\"\nif [ -d \"${ICON_COMPOSER_SRC}\" ] && command -v actool >/dev/null 2>&1; then\n  TMP_ICON=\"$(mktemp -d \"${TARGET_TEMP_DIR:-/tmp}/holodisc-icon.XXXXXX\")\"\n  trap 'rm -rf \"${TMP_ICON}\"' EXIT\n  cp -R \"${ICON_COMPOSER_SRC}\" \"${TMP_ICON}/HoloDisc.icon\"\n  actool \"${TMP_ICON}/HoloDisc.icon\" \\\n    --compile \"${RES_DIR}\" \\\n    --output-format human-readable-text \\\n    --output-partial-info-plist \"${TMP_ICON}/icon-partial.plist\" \\\n    --app-icon HoloDisc \\\n    --include-all-app-icons \\\n    --enable-on-demand-resources NO \\\n    --development-region en \\\n    --target-device mac \\\n    --minimum-deployment-target 14.0 \\\n    --platform macosx >/dev/null\nfi\n\nif [ -f \"${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/cat-scan.png\" ] && [ ! -f \"${RES_DIR}/HoloDisc.icns\" ]; then\n  ICNS_TMP=\"$(mktemp -d \"${TARGET_TEMP_DIR:-/tmp}/holodisc-icns.XXXXXX\")\"\n  ICONSET=\"${ICNS_TMP}/HoloDisc.iconset\"\n  mkdir -p \"${ICONSET}\"\n  SRC_PNG=\"${MACOS_ROOT}/Sources/HoloDiscMac/Resources/AppIcons/cat-scan.png\"\n  for s in 16 32 128 256 512; do\n    sips -z \"$s\" \"$s\" \"${SRC_PNG}\" --out \"${ICONSET}/icon_${s}x${s}.png\" >/dev/null\n    sips -z $((s * 2)) $((s * 2)) \"${SRC_PNG}\" --out \"${ICONSET}/icon_${s}x${s}@2x.png\" >/dev/null\n  done\n  iconutil -c icns \"${ICONSET}\" -o \"${RES_DIR}/HoloDisc.icns\"\n  rm -rf \"${ICNS_TMP}\"\nfi\n\nMCP_SRC=\"${BUILT_PRODUCTS_DIR}/holodisc-mcp\"\nif [ -f \"${MCP_SRC}\" ]; then\n  MCP_DST=\"${EXEC_DIR}/holodisc-mcp\"\n  cp -f \"${MCP_SRC}\" \"${MCP_DST}\"\n  chmod +x \"${MCP_DST}\"\n  if [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ] && [ \"${EXPANDED_CODE_SIGN_IDENTITY}\" != \"-\" ]; then\n    SIGN_ARGS=(--force --options runtime --sign \"${EXPANDED_CODE_SIGN_IDENTITY}\")\n    if [ -n \"${CODE_SIGN_KEYCHAIN:-}\" ]; then\n      SIGN_ARGS+=(--keychain \"${CODE_SIGN_KEYCHAIN}\")\n    fi\n    codesign \"${SIGN_ARGS[@]}\" \"${MCP_DST}\"\n  fi\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		3F30C771EEE65873B7512CC4 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				64E0634C2289E7CCC0B307BF /* HoloDiscAppMain.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		516838FC56A585236170F252 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				42184A1D9AEA542AD10675F5 /* HoloDiscLiveActivityBundle.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BDA3408D613DEADB9A4644E6 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				EB72A90D511CC92C996DC2E5 /* HoloDiscMCPMain.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		D2F251A5A3B824938509E063 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D3D104D9CA8FA9DC9C44CD56 /* HoloDiscMCP */;
+			targetProxy = 71C349F1E2AEF85F0E3E0289 /* PBXContainerItemProxy */;
+		};
+		F8E8ADEC750D736FCFEBFA73 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 2F9B1A86FB11882A4294C55E /* HoloDiscLiveActivity */;
+			targetProxy = 84DABE31463518FCCB33A915 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		2370BAEA5AFD4CDC146D123F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = HoloDiscLiveActivity.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = YES;
+				INFOPLIST_FILE = "HoloDiscLiveActivity-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.3;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.studio.LiveActivity;
+				PRODUCT_NAME = HoloDiscLiveActivity;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) HOLODISC_NATIVE_LIVE_ACTIVITY_EXT";
+			};
+			name = Debug;
+		};
+		5ABF249FEA29D059A0ECF49B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = HoloDisc.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = "HoloDisc-Info.plist";
+				INSTALL_PATH = /Applications;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.studio;
+				PRODUCT_NAME = HoloDisc;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+			};
+			name = Debug;
+		};
+		7E8DDD18D929821EB6310557 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.HoloDiscMCP;
+				PRODUCT_NAME = "holodisc-mcp";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		870BCFC9714BB22859C97250 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 2;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 2.1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		9E2D9CF8878F90D5E182BC2B /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				COMBINE_HIDPI_IMAGES = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.HoloDiscMCP;
+				PRODUCT_NAME = "holodisc-mcp";
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		B4CC5ADEB34759C75F8243AE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = HoloDiscLiveActivity.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = YES;
+				INFOPLIST_FILE = "HoloDiscLiveActivity-Info.plist";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@executable_path/../../../../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 27.3;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.studio.LiveActivity;
+				PRODUCT_NAME = HoloDiscLiveActivity;
+				SDKROOT = macosx;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) HOLODISC_NATIVE_LIVE_ACTIVITY_EXT";
+			};
+			name = Release;
+		};
+		B7001572C748B2B04D77548E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 2;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_HARDENED_RUNTIME = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 2.1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		FEC7A062ACBF3A0CA66DCBAA /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_ENTITLEMENTS = HoloDisc.entitlements;
+				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_APP_SANDBOX = NO;
+				INFOPLIST_FILE = "HoloDisc-Info.plist";
+				INSTALL_PATH = /Applications;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = org.holodisc.studio;
+				PRODUCT_NAME = HoloDisc;
+				SDKROOT = macosx;
+				SKIP_INSTALL = NO;
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		090173989CEF9461B504F7F2 /* Build configuration list for PBXNativeTarget "HoloDisc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5ABF249FEA29D059A0ECF49B /* Debug */,
+				FEC7A062ACBF3A0CA66DCBAA /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		57058A24D7132C935F213AD8 /* Build configuration list for PBXNativeTarget "HoloDiscLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				2370BAEA5AFD4CDC146D123F /* Debug */,
+				B4CC5ADEB34759C75F8243AE /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		A0E5052AE937946FF468E405 /* Build configuration list for PBXNativeTarget "HoloDiscMCP" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9E2D9CF8878F90D5E182BC2B /* Debug */,
+				7E8DDD18D929821EB6310557 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		EB9C7C55A45EDEB29B918A85 /* Build configuration list for PBXProject "HoloDisc" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B7001572C748B2B04D77548E /* Debug */,
+				870BCFC9714BB22859C97250 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		96F70E0FA1FD88E0A62C3DA4 /* XCLocalSwiftPackageReference ".." */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = ..;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7BA3B449A8789B24ABC83CF5 /* HoloDiscCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HoloDiscCore;
+		};
+		9EA6D2EF3B5D2BB76B6026CF /* HoloDiscLiveActivityModel */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HoloDiscLiveActivityModel;
+		};
+		C8A9E9C88E4A6474A74FF7DA /* HoloDiscStudio */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = HoloDiscStudio;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = A66F4C4444EED4D1C2E176EF /* Project object */;
+}

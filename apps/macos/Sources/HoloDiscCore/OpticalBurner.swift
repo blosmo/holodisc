@@ -1,5 +1,6 @@
 import CSCSIBurner
 import Foundation
+import HoloDiscLiveActivityModel
 import os
 
 // MARK: - Drives
@@ -553,25 +554,12 @@ public struct BurnETATracker: Sendable {
 
     /// "< 1 s left", "~38 s left", "~4 min 12 s left", "~1 h 15 min left".
     public static func formatRemaining(_ seconds: Double) -> String {
-        guard seconds.isFinite else { return "Estimating ETA…" }
-        guard seconds >= 1 else { return "< 1 s left" }
-        let capped = min(seconds, 359_940)
-        let whole = Int(capped.rounded())
-        if whole < 60 { return "~\(whole) s left" }
-        if whole < 3600 {
-            let (minutes, rest) = (whole / 60, whole % 60)
-            return rest == 0 ? "~\(minutes) min left" : "~\(minutes) min \(rest) s left"
-        }
-        let totalMinutes = Int((capped / 60).rounded())
-        let (hours, minutes) = (totalMinutes / 60, totalMinutes % 60)
-        return minutes == 0 ? "~\(hours) h left" : "~\(hours) h \(minutes) min left"
+        BurnTimeFormatting.formatRemaining(seconds)
     }
 
     /// Clock-style elapsed time: "0:42", "12:07", "1:05:12".
     public static func formatElapsed(_ seconds: Double) -> String {
-        let whole = seconds.isFinite ? Int(max(0, min(seconds, 359_999))) : 0
-        let (hours, minutes, rest) = (whole / 3600, whole / 60 % 60, whole % 60)
-        return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, rest) : String(format: "%d:%02d", minutes, rest)
+        BurnTimeFormatting.formatElapsed(seconds)
     }
 }
 

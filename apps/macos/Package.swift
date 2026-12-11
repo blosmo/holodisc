@@ -12,9 +12,9 @@ let monorepoFeedbackPath = URL(fileURLWithPath: #filePath)
 let hasMonorepoFeedback = FileManager.default.fileExists(atPath: monorepoFeedbackPath)
 
 var packageDependencies: [Package.Dependency] = []
-var macTargetDependencies: [Target.Dependency] = ["HoloDiscCore"]
+var macTargetDependencies: [Target.Dependency] = ["HoloDiscCore", "HoloDiscLiveActivityModel"]
 var macSwiftSettings: [SwiftSetting] = []
-var testTargetDependencies: [Target.Dependency] = ["HoloDiscCore", "CHoloDiscFast"]
+var testTargetDependencies: [Target.Dependency] = ["HoloDiscCore", "HoloDiscLiveActivityModel", "CHoloDiscFast"]
 
 if hasMonorepoFeedback {
     packageDependencies.append(.package(path: "../../../packages/feedback-swift"))
@@ -32,9 +32,14 @@ let package = Package(
         .executable(name: "HoloDiscLiveActivity", targets: ["HoloDiscLiveActivity"]),
         .executable(name: "holodisc-mcp", targets: ["HoloDiscMCP"]),
         .library(name: "HoloDiscCore", targets: ["HoloDiscCore"]),
+        .library(name: "HoloDiscLiveActivityModel", targets: ["HoloDiscLiveActivityModel"]),
+        .library(name: "HoloDiscStudio", targets: ["HoloDiscStudio"]),
     ],
     dependencies: packageDependencies,
     targets: [
+        .target(
+            name: "HoloDiscLiveActivityModel"
+        ),
         .target(
             name: "CSCSIBurner",
             linkerSettings: [
@@ -50,7 +55,7 @@ let package = Package(
         ),
         .target(
             name: "HoloDiscCore",
-            dependencies: ["CSCSIBurner", "CHoloDiscFast"],
+            dependencies: ["CSCSIBurner", "CHoloDiscFast", "HoloDiscLiveActivityModel"],
             linkerSettings: [
                 .linkedFramework("CoreText"),
                 .linkedFramework("ModelIO"),
@@ -60,9 +65,10 @@ let package = Package(
                 .linkedFramework("CoreML"),
             ]
         ),
-        .executableTarget(
-            name: "HoloDiscMac",
+        .target(
+            name: "HoloDiscStudio",
             dependencies: macTargetDependencies,
+            path: "Sources/HoloDiscMac",
             resources: [
                 .copy("Resources/AppIcons"),
             ],
@@ -76,8 +82,13 @@ let package = Package(
             ]
         ),
         .executableTarget(
+            name: "HoloDiscMac",
+            dependencies: ["HoloDiscStudio"],
+            path: "Sources/HoloDiscMacEntry"
+        ),
+        .executableTarget(
             name: "HoloDiscLiveActivity",
-            dependencies: ["HoloDiscCore"],
+            dependencies: ["HoloDiscLiveActivityModel"],
             swiftSettings: [
                 .unsafeFlags(["-application-extension"]),
             ],

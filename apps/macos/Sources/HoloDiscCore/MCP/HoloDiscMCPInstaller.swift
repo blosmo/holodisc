@@ -39,7 +39,10 @@ public enum MCPClientTarget: String, CaseIterable, Identifiable, Sendable, Hasha
         }
     }
 
-    public func detectionPaths(homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) -> [URL] {
+    public func detectionPaths(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        applicationsDirectory: URL = URL(fileURLWithPath: "/Applications")
+    ) -> [URL] {
         switch self {
         case .claudeCode:
             [
@@ -48,12 +51,12 @@ public enum MCPClientTarget: String, CaseIterable, Identifiable, Sendable, Hasha
             ]
         case .claudeDesktop:
             [
-                URL(fileURLWithPath: "/Applications/Claude.app"),
+                applicationsDirectory.appending(path: "Claude.app"),
                 homeDirectory.appending(path: "Library/Application Support/Claude"),
             ]
         case .cursor:
             [
-                URL(fileURLWithPath: "/Applications/Cursor.app"),
+                applicationsDirectory.appending(path: "Cursor.app"),
                 homeDirectory.appending(path: ".cursor"),
             ]
         case .codex:
@@ -113,13 +116,16 @@ public struct HoloDiscMCPInstaller: Sendable {
     public static let serverKey = "holodisc"
 
     public let homeDirectory: URL
+    public let applicationsDirectory: URL
     public let executablePathOverride: String?
 
     public init(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        applicationsDirectory: URL = URL(fileURLWithPath: "/Applications"),
         executablePathOverride: String? = nil
     ) {
         self.homeDirectory = homeDirectory
+        self.applicationsDirectory = applicationsDirectory
         self.executablePathOverride = executablePathOverride
     }
 
@@ -154,7 +160,10 @@ public struct HoloDiscMCPInstaller: Sendable {
     public func status(for target: MCPClientTarget) -> MCPClientStatus {
         let fm = FileManager.default
         let configURL = target.configURL(homeDirectory: homeDirectory)
-        let detected = target.detectionPaths(homeDirectory: homeDirectory).contains { fm.fileExists(atPath: $0.path) }
+        let detected = target.detectionPaths(
+            homeDirectory: homeDirectory,
+            applicationsDirectory: applicationsDirectory
+        ).contains { fm.fileExists(atPath: $0.path) }
         let connected = isConnected(target: target, configURL: configURL)
         return MCPClientStatus(
             target: target,
