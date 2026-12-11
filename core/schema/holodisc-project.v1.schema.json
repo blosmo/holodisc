@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.holodisc.app/schemas/holodisc-project.v1.schema.json",
+  "title": "HoloDisc Project (v1)",
+  "description": "Canonical project.json schema inside a .holodisc bundle, shared across macOS Studio, Windows Studio, future iOS companion, CLI, and holodisc-mcp.",
+  "type": "object",
+  "required": ["title", "layers"],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "discFormat": {
+      "type": "string",
+      "enum": ["bdr25", "dvdr47"],
+      "default": "bdr25",
+      "description": "Target optical disc format: 25 GB single-layer BD-R (0.32 um pitch, 1-7PP) or 4.7 GB single-layer DVD-R/DVD+R (0.74 um pitch, EFMPlus)."
+    },
+    "mediaPreset": {
+      "type": "string",
+      "enum": ["verbatimHTL", "cmcmagBA5", "sonyBD", "dvdR47"],
+      "default": "cmcmagBA5"
+    },
+    "renderStyle": {
+      "type": "string",
+      "enum": ["stereoParallax3D", "sculpted3D", "flat2D"],
+      "default": "stereoParallax3D"
+    },
+    "discSpan": {
+      "type": "string",
+      "enum": ["ring", "full"],
+      "default": "full"
+    },
+    "stereoViewPreset": {
+      "type": ["string", "null"],
+      "enum": ["ultraBrightPair", "continuousFullBand8", null]
+    },
+    "spiralShearTrimDeg": {
+      "type": "number",
+      "minimum": -20,
+      "maximum": 20,
+      "default": 0
+    },
+    "lightElevationDeg": {
+      "type": "number",
+      "minimum": 5,
+      "maximum": 85,
+      "default": 35
+    },
+    "lightAzimuthDeg": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 360,
+      "default": 225
+    },
+    "views": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 32,
+      "default": 8
+    },
+    "animation": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["static3D", "tiltFlipbook", "spinFlipbook"]
+        },
+        "preset": { "type": "string" },
+        "frameCount": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "illuminant": { "type": "string" }
+      }
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "kind": {
+            "type": "string",
+            "enum": ["curvedText", "shape", "model3D", "reliefImage"]
+          },
+          "isVisible": { "type": "boolean", "default": true },
+          "fillMode": { "type": "string", "enum": ["ring", "cover"] },
+          "radiusMm": { "type": "number", "minimum": 24, "maximum": 58 },
+          "angleDeg": { "type": "number" },
+          "scale": { "type": "number", "minimum": 0.1 },
+          "depthScale": { "type": "number", "minimum": 0 },
+          "zOffsetMm": { "type": "number", "minimum": -30, "maximum": 30 },
+          "coverZoom": { "type": "number", "minimum": 0.1, "maximum": 4.0 },
+          "coverOffsetXMm": { "type": "number", "minimum": -45, "maximum": 45 },
+          "coverOffsetYMm": { "type": "number", "minimum": -45, "maximum": 45 }
+        }
+      }
+    }
+  }
+}

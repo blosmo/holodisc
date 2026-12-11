@@ -12,7 +12,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "holodisc": "tsx src/cli/holodisc.ts"
+    "holodisc": "tsx cli/holodisc.ts"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",

@@ -1,0 +1,156 @@
+pub mod burner;
+pub mod mmc;
+pub mod project;
+pub mod spti;
+
+use std::collections::HashMap;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::{Emitter, State};
+
+use burner::{BurnProgress, BurnSession, DiscProbe};
+use mmc::BurnSpeed;
+use project::{load_project, save_project, HoloDiscProject};
+use spti::{list_available_drives, open_transport, OpticalDrive};
+
+struct AppState {
+    cancel_burn: Arc<AtomicBool>,
+    open_iso_files: Mutex<HashMap<String, File>>,
+}
+
+#[tauri::command]
+fn list_drives() -> Vec<OpticalDrive> {
+    list_available_drives()
+}
+
+#[tauri::command]
+fn probe_drive(drive_id: String) -> Result<DiscProbe, String> {
+    let mut transport = open_transport(&drive_id)?;
+    BurnSession::new(transport.as_mut()).probe()
+}
+
+#[tauri::command]
+fn eject_drive(drive_id: String) -> Result<(), String> {
+    let mut transport = open_transport(&drive_id)?;
+    BurnSession::new(transport.as_mut()).eject()
+}
+
+#[tauri::command]
+fn cancel_burn(state: State<'_, AppState>) {
+    state.cancel_burn.store(true, Ordering::Relaxed);
+}
+
+#[tauri::command]
+async fn burn_iso_file(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    drive_id: String,
+    iso_path: String,
+    speed: BurnSpeed,
+    eject_after: bool,
+) -> Result<BurnProgress, String> {
+    state.cancel_burn.store(false, Ordering::Relaxed);
+    let cancel_flag = state.cancel_burn.clone();
+    let path = PathBuf::from(iso_path);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut transport = open_transport(&drive_id)?;
+        let mut session = BurnSession::new(transport.as_mut());
+        session.burn_iso_path(&path, speed, eject_after, Some(&cancel_flag), |progress| {
+            let _ = app.emit("burn-progress", &progress);
+        })
+    })
+    .await
+    .map_err(|e| format!("Burn worker panicked: {e}"))?
+}
+
+#[tauri::command]
+fn create_iso_stream(state: State<'_, AppState>, path: String) -> Result<String, String> {
+    let target = if path.is_empty() {
+        std::env::temp_dir()
+            .join(format!("holodisc-burn-{}.iso", std::process::id()))
+            .display()
+            .to_string()
+    } else {
+        path
+    };
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&target)
+        .map_err(|e| format!("Could not create ISO file '{target}': {e}"))?;
+    state
+        .open_iso_files
+        .lock()
+        .map_err(|_| "ISO handle lock poisoned".to_string())?
+        .insert(target.clone(), file);
+    Ok(target)
+}
+
+#[tauri::command]
+fn write_iso_chunk(
+    state: State<'_, AppState>,
+    path: String,
+    bytes: Vec<u8>,
+) -> Result<(), String> {
+    let mut guard = state
+        .open_iso_files
+        .lock()
+        .map_err(|_| "ISO handle lock poisoned".to_string())?;
+    let file = guard
+        .get_mut(&path)
+        .ok_or_else(|| format!("ISO stream not open for '{path}'"))?;
+    file.write_all(&bytes)
+        .map_err(|e| format!("Failed writing ISO chunk: {e}"))
+}
+
+#[tauri::command]
+fn close_iso_stream(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let mut guard = state
+        .open_iso_files
+        .lock()
+        .map_err(|_| "ISO handle lock poisoned".to_string())?;
+    if let Some(mut file) = guard.remove(&path) {
+        file.flush()
+            .map_err(|e| format!("Failed flushing ISO stream: {e}"))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn load_holodisc_project(path: String) -> Result<HoloDiscProject, String> {
+    load_project(&PathBuf::from(path))
+}
+
+#[tauri::command]
+fn save_holodisc_project(path: String, project: HoloDiscProject) -> Result<String, String> {
+    save_project(&PathBuf::from(path), &project)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(AppState {
+            cancel_burn: Arc::new(AtomicBool::new(false)),
+            open_iso_files: Mutex::new(HashMap::new()),
+        })
+        .invoke_handler(tauri::generate_handler![
+            list_drives,
+            probe_drive,
+            eject_drive,
+            cancel_burn,
+            burn_iso_file,
+            create_iso_stream,
+            write_iso_chunk,
+            close_iso_stream,
+            load_holodisc_project,
+            save_holodisc_project,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running HoloDisc Windows Studio");
+}

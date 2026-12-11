@@ -1,0 +1,36 @@
+name: Release Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install frontend dependencies
+        working-directory: apps/windows
+        run: npm ci
+      - name: Run Rust MMC-5 & SPTI tests
+        working-directory: apps/windows
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+      - name: Build Windows MSI & NSIS installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: apps/windows
+          tagName: ${{ github.ref_name }}
+          releaseName: "HoloDisc ${{ github.ref_name }}"
+          releaseDraft: false
+          prerelease: false

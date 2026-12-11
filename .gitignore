@@ -1,6 +1,9 @@
 node_modules/
 .DS_Store
 *.iso
-macos/.build/
-macos/dist/
-macos/.swiftpm/
+apps/macos/.build/
+apps/macos/dist/
+apps/macos/.swiftpm/
+apps/windows/dist/
+apps/windows/node_modules/
+apps/windows/src-tauri/target/
