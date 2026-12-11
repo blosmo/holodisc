@@ -1,5 +1,6 @@
 import { STUDIO_TEMPLATES, type TemplateId } from "../lib/studioTypes";
-import { IconClose, IconDisc, IconSettings } from "./Icons";
+import { openExternalUrl } from "../tauriBridge";
+import { IconArrowUpRight, IconClose, IconDisc, IconSettings } from "./Icons";
 
 interface HomeModalProps {
   open: boolean;
@@ -48,6 +49,14 @@ export function HomeModal({
               disabled={!isTauri}
             >
               Open project.json
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void openExternalUrl("https://www.holodisc.app/#hardware")}
+            >
+              <span>Hardware Guide</span>
+              <IconArrowUpRight size={12} />
             </button>
             <button
               type="button"

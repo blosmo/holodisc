@@ -121,6 +121,19 @@ body,
   white-space: nowrap;
 }
 
+.disc-overview-input {
+  width: 100%;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+  outline: none;
+}
+
 .disc-overview-sub {
   font-size: 11px;
   color: var(--muted);
@@ -757,6 +770,46 @@ body,
 .overflow-popover {
   right: 0;
   min-width: 196px;
+}
+
+.overflow-popover-left {
+  left: 0;
+  min-width: 204px;
+}
+
+.saved-asset-main {
+  appearance: none;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  cursor: pointer;
+  text-align: left;
+  font-size: 12px;
+}
+
+.saved-asset-main:hover .saved-asset-name {
+  color: var(--accent);
+}
+
+.saved-asset-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.saved-asset-meta {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .menu-item {

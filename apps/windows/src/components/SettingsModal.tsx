@@ -1,6 +1,6 @@
 import type { DiscFormat } from "@holodisc/optical/dvd";
-import type { BurnSpeed } from "../tauriBridge";
-import { IconClose } from "./Icons";
+import { openExternalUrl, type BurnSpeed } from "../tauriBridge";
+import { IconArrowUpRight, IconClose, IconCoffee, IconMessageSquare } from "./Icons";
 
 interface SettingsModalProps {
   open: boolean;
@@ -90,35 +90,62 @@ export function SettingsModal({
                 <div className="brand-mark-hole" />
               </div>
               <div className="about-meta">
-                <strong>HoloDisc Studio for Windows v2.1.0</strong>
-                <span>Apache-2.0 Open Source · Local-First · Win32 SCSI SPTI</span>
+                <strong>HoloDisc v2.1.0</strong>
+                <span>Made by Cosmo Scharf · Apache-2.0 Open Source · Local-First</span>
               </div>
             </div>
+
             <div className="segmented segmented-3">
-              <a
-                className="btn btn-link"
-                href="https://www.holodisc.app"
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => void openExternalUrl("https://buymeacoffee.com/cosmoscharf")}
               >
-                holodisc.app
-              </a>
-              <a
-                className="btn btn-link"
-                href="https://www.holodisc.app/#hardware"
-                target="_blank"
-                rel="noreferrer"
+                <IconCoffee size={13} />
+                Buy Me a Coffee
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void openExternalUrl("https://cosmoscharf.com")}
               >
-                Hardware Kit
-              </a>
-              <a
-                className="btn btn-link"
-                href="https://github.com/blosmo/holodisc"
-                target="_blank"
-                rel="noreferrer"
+                Portfolio
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void openExternalUrl("https://github.com/blosmo/holodisc/issues")}
               >
-                GitHub Source
-              </a>
+                <IconMessageSquare size={13} />
+                Send Feedback
+              </button>
+            </div>
+
+            <div className="segmented segmented-3">
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => void openExternalUrl("https://www.holodisc.app/#hardware")}
+              >
+                <span>Hardware Guide</span>
+                <IconArrowUpRight size={11} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => void openExternalUrl("https://github.com/blosmo/holodisc")}
+              >
+                <span>GitHub Source</span>
+                <IconArrowUpRight size={11} />
+              </button>
+              <button
+                type="button"
+                className="btn btn-compact"
+                onClick={() => void openExternalUrl("https://x.com/cosmoscharf")}
+              >
+                <span>@cosmoscharf</span>
+                <IconArrowUpRight size={11} />
+              </button>
             </div>
           </div>
         </div>

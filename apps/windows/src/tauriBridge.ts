@@ -256,3 +256,11 @@ export async function loadProject(path: string): Promise<HoloDiscProjectPayload>
 export async function saveProject(path: string, project: HoloDiscProjectPayload): Promise<string> {
   return tauriInvoke<string>("save_holodisc_project", { path, project });
 }
+
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    await tauriInvoke<void>("open_external_url", { url });
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}

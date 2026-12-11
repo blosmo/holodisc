@@ -191,6 +191,40 @@ fn save_holodisc_project(path: String, project: HoloDiscProject) -> Result<Strin
     save_project(&PathBuf::from(path), &project)
 }
 
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://")
+        || trimmed.contains(['\r', '\n', '"', '`', '$', ';', '|', '&'])
+    {
+        return Err("Only clean https:// URLs can be opened.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        std::process::Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed to open browser: {e}"))?;
+        Ok(())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -211,6 +245,7 @@ pub fn run() {
             close_iso_stream,
             load_holodisc_project,
             save_holodisc_project,
+            open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HoloDisc Windows Studio");

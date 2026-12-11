@@ -11,6 +11,7 @@ interface OpticalDiscCanvasProps {
   cameraPitchDeg: number;
   showBowtieGuide: boolean;
   showGridGuide: boolean;
+  cameraLocked: boolean;
   darkWedgeHalfAngleDeg: number;
   spiralShearTrimDeg: number;
   onCameraChange: (tiltDeg: number, azimuthDeg: number, pitchDeg: number) => void;
@@ -53,6 +54,7 @@ export function OpticalDiscCanvas({
   cameraPitchDeg,
   showBowtieGuide,
   showGridGuide,
+  cameraLocked,
   darkWedgeHalfAngleDeg,
   spiralShearTrimDeg,
   onCameraChange,
@@ -299,6 +301,7 @@ export function OpticalDiscCanvas({
           transform: `rotateX(${rotateXDeg.toFixed(1)}deg) rotateY(${rotateYDeg.toFixed(1)}deg)`,
         }}
         onPointerDown={(e) => {
+          if (cameraLocked) return;
           e.currentTarget.setPointerCapture(e.pointerId);
           dragRef.current = {
             x: e.clientX,

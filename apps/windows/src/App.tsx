@@ -14,12 +14,14 @@ import { BurnSheetModal } from "./components/BurnSheetModal";
 import { HomeModal } from "./components/HomeModal";
 import {
   IconArrowUp,
+  IconArrowUpRight,
   IconBowtie,
   IconChevronDown,
   IconChevronLeft,
   IconChevronRight,
   IconCopy,
   IconCube,
+  IconDisc,
   IconEye,
   IconEyeOff,
   IconFilm,
@@ -29,6 +31,8 @@ import {
   IconHome,
   IconImage,
   IconImport,
+  IconLock,
+  IconMessageSquare,
   IconMirror,
   IconMoreHorizontal,
   IconMusic,
@@ -49,10 +53,13 @@ import {
   IconSymRadial,
   IconSymTB,
   IconTrash,
+  IconTray,
   IconUndo,
+  IconUnlock,
 } from "./components/Icons";
 import { InspectorField } from "./components/InspectorControl";
 import { OpticalDiscCanvas } from "./components/OpticalDiscCanvas";
+import { SavedAssetsModal, type SavedAssetEntry } from "./components/SavedAssetsModal";
 import { SettingsModal } from "./components/SettingsModal";
 import {
   composeStudioField,
@@ -90,6 +97,7 @@ import {
   isTauriRuntime,
   listDrives,
   loadProject,
+  openExternalUrl,
   pickOpenProjectPath,
   pickSaveIsoPath,
   pickSaveProjectPath,
@@ -172,7 +180,6 @@ export function App() {
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
     () => doc.layers[0]?.id ?? null,
   );
-  const [isDirty, setIsDirty] = useState(false);
 
   // macOS-matched workspace mode & inspector navigation
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>("design");
@@ -193,16 +200,29 @@ export function App() {
   const [viewingPresetId, setViewingPresetId] = useState<ViewingConfigurationPreset>("benchDefault");
   const [showBowtieGuide, setShowBowtieGuide] = useState(false);
   const [showGridGuide, setShowGridGuide] = useState(false);
+  const [snapEnabled, setSnapEnabled] = useState(false);
+  const [cameraLocked, setCameraLocked] = useState(false);
   const [tiltDeg, setTiltDeg] = useState(0);
   const [azimuthDeg, setAzimuthDeg] = useState(225);
   const [cameraPitchDeg, setCameraPitchDeg] = useState(86);
   const [spinDeg, setSpinDeg] = useState(0);
   const [autoSpin, setAutoSpin] = useState(false);
 
-  // Modals
+  // Modals & Saved 3D Assets library
   const [showHome, setShowHome] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showBurnSheet, setShowBurnSheet] = useState(false);
+  const [showSavedAssets, setShowSavedAssets] = useState(false);
+  const [savedAssets, setSavedAssets] = useState<SavedAssetEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem("holodisc.saved3dAssets.v1");
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Drive & burn state
   const [drives, setDrives] = useState<OpticalDrive[]>([]);
@@ -233,7 +253,6 @@ export function App() {
       const next = updater(prev);
       setUndoStack((hist) => [...hist.slice(-29), prev]);
       setRedoStack([]);
-      setIsDirty(true);
       return next;
     });
   }, []);
@@ -399,16 +418,37 @@ export function App() {
       try {
         const buf = await file.arrayBuffer();
         const { mesh, objText } = parseMeshFile(file.name, buf);
+        const cleanName = file.name.replace(/\.(obj|stl)$/i, "");
+        const triCount = Math.round(mesh.indices.length / 3);
         addLayer(
           createShapeLayer("star", {
-            name: file.name.replace(/\.(obj|stl)$/i, ""),
+            name: cleanName,
             customMesh: mesh,
             objText,
           }),
         );
+        // Save lightweight OBJ meshes (< 1.5 MB) to local Saved 3D Assets library
+        if (objText.length < 1_500_000) {
+          setSavedAssets((prev) => {
+            const entry: SavedAssetEntry = {
+              id: nextLayerId("asset"),
+              name: cleanName,
+              triangles: triCount,
+              savedAt: new Date().toISOString(),
+              objText,
+            };
+            const next = [entry, ...prev.filter((a) => a.name !== cleanName)].slice(0, 12);
+            try {
+              localStorage.setItem("holodisc.saved3dAssets.v1", JSON.stringify(next));
+            } catch {
+              // Ignore quota errors
+            }
+            return next;
+          });
+        }
         setStatusNotice({
           kind: "ok",
-          text: `Imported ${mesh.name} (${Math.round(mesh.indices.length / 3)} triangles).`,
+          text: `Imported ${mesh.name} (${triCount} triangles).`,
         });
       } catch (err) {
         setStatusNotice({ kind: "error", text: String(err) });
@@ -416,6 +456,37 @@ export function App() {
     },
     [addLayer],
   );
+
+  const exportZoetropeDecalSvg = useCallback(() => {
+    closePopovers();
+    const safeTitle = (doc.title || "HOLODISC").replace(/[<>&"]/g, "");
+    const ticks: string[] = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      const r0 = i % 2 === 0 ? 53.5 : 55.2;
+      const r1 = 58.2;
+      ticks.push(
+        `<line x1="${(60 + Math.cos(a) * r0).toFixed(2)}" y1="${(60 + Math.sin(a) * r0).toFixed(2)}" x2="${(60 + Math.cos(a) * r1).toFixed(2)}" y2="${(60 + Math.sin(a) * r1).toFixed(2)}" stroke="#111" stroke-width="${i % 2 === 0 ? "0.45" : "0.25"}" />`,
+      );
+    }
+    const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="120mm" height="120mm" viewBox="0 0 120 120">
+  <circle cx="60" cy="60" r="59.5" fill="#ffffff" stroke="#111111" stroke-width="0.4" />
+  <circle cx="60" cy="60" r="22.5" fill="none" stroke="#999999" stroke-width="0.3" stroke-dasharray="1.5 1.5" />
+  <circle cx="60" cy="60" r="7.5" fill="none" stroke="#111111" stroke-width="0.4" />
+  ${ticks.join("\n  ")}
+  <text x="60" y="34" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="4.4" font-weight="700" letter-spacing="0.6" fill="#111111">${safeTitle}</text>
+  <text x="60" y="92" text-anchor="middle" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="2.6" letter-spacing="0.4" fill="#555555">HOLODISC · ${doc.format === "dvdr" ? "DVD-R 4.7 GB" : "BD-R 25 GB"} · ${RENDER_STYLE_LABELS[doc.renderStyle].toUpperCase()}</text>
+</svg>`;
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${(doc.title || "holodisc").toLowerCase().replace(/[^a-z0-9]+/g, "-")}-zoetrope-decal.svg`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusNotice({ kind: "ok", text: "Exported 120 mm Zoetrope top-label SVG decal." });
+  }, [closePopovers, doc.title, doc.format, doc.renderStyle]);
 
   const importImageFromFile = useCallback(
     (file: File) => {
@@ -558,7 +629,6 @@ export function App() {
           layers: restoredLayers,
         };
         commitDoc(() => nextDoc);
-        setIsDirty(false);
         setSelectedLayerId(restoredLayers[0]?.id ?? null);
         setShowHome(false);
         setStatusNotice({
@@ -580,7 +650,6 @@ export function App() {
       );
       if (!path) return;
       const savedPath = await saveProject(path, serializeDocument(doc));
-      setIsDirty(false);
       setStatusNotice({ kind: "ok", text: `Saved project to ${savedPath}` });
     } catch (err) {
       setStatusNotice({ kind: "error", text: String(err) });
@@ -777,7 +846,6 @@ export function App() {
   const handleSelectTemplate = (tpl: TemplateId) => {
     const next = createDocumentFromTemplate(tpl);
     commitDoc(() => next);
-    setIsDirty(false);
     setSelectedLayerId(next.layers[0]?.id ?? null);
     setWorkspaceMode("design");
     setInspectorTab("inspector");
@@ -950,14 +1018,31 @@ export function App() {
             }}
           >
             <div className="disc-overview-meta">
-              <div className="disc-overview-title">{doc.title}</div>
+              {editingTitle ? (
+                <input
+                  className="disc-overview-input"
+                  value={doc.title}
+                  autoFocus
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    setDoc((prev) => ({ ...prev, title: e.target.value }));
+                  }}
+                  onBlur={() => setEditingTitle(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") setEditingTitle(false);
+                  }}
+                  aria-label="Project title"
+                />
+              ) : (
+                <div className="disc-overview-title">{doc.title || "Untitled Disc"}</div>
+              )}
               <div className="disc-overview-sub">{RENDER_STYLE_LABELS[doc.renderStyle]}</div>
             </div>
           </div>
 
-          {/* Quick Add 2x2 + Import File */}
+          {/* Add Element 2x2 + Import File */}
           <div className="quick-add-section">
-            <div className="sidebar-label">Quick Add</div>
+            <div className="sidebar-label">Add Element</div>
             <div className="quick-add-grid">
               <button
                 type="button"
@@ -1111,23 +1196,59 @@ export function App() {
           </div>
         </div>
 
-        {/* Pinned Sidebar Footer */}
+        {/* Pinned Sidebar Footer (exact 5-item macOS SidebarView parity) */}
         <div className="sidebar-footer">
           <button
             type="button"
             className="sidebar-footer-btn"
             onClick={() => setShowHome(true)}
+            title="Load a ready-to-customize holographic disc template"
           >
             <span className="sidebar-footer-left">
               <IconSparkles size={13} className="accent-icon" />
-              <span>Starter Looks</span>
+              <span>Templates</span>
             </span>
             <IconChevronRight size={12} className="muted-icon" />
           </button>
           <button
             type="button"
             className="sidebar-footer-btn"
+            onClick={() => setShowSavedAssets(true)}
+            title="Browse imported 3D models saved for reuse"
+          >
+            <span className="sidebar-footer-left">
+              <IconTray size={13} className="muted-icon" />
+              <span>Saved 3D Assets</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="sidebar-footer-btn"
+            onClick={() => void openExternalUrl("https://www.holodisc.app/#hardware")}
+            title="Recommended USB BD-R burners, blank discs & viewing lights"
+          >
+            <span className="sidebar-footer-left">
+              <IconDisc size={13} className="muted-icon" />
+              <span>Hardware Guide</span>
+            </span>
+            <IconArrowUpRight size={11} className="muted-icon" />
+          </button>
+          <button
+            type="button"
+            className="sidebar-footer-btn"
+            onClick={() => void openExternalUrl("https://github.com/blosmo/holodisc/issues")}
+            title="Send feedback, ideas, or bug reports"
+          >
+            <span className="sidebar-footer-left">
+              <IconMessageSquare size={13} className="muted-icon" />
+              <span>Send Feedback</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            className="sidebar-footer-btn"
             onClick={() => setShowSettings(true)}
+            title="Open Settings"
           >
             <span className="sidebar-footer-left">
               <IconSettings size={13} className="muted-icon" />
@@ -1171,33 +1292,96 @@ export function App() {
             >
               <IconRedo size={14} />
             </button>
-
-            {editingTitle ? (
-              <input
-                className="stage-title-edit"
-                value={doc.title}
-                autoFocus
-                onChange={(e) => {
-                  setDoc((prev) => ({ ...prev, title: e.target.value }));
-                  setIsDirty(true);
-                }}
-                onBlur={() => setEditingTitle(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") setEditingTitle(false);
-                }}
-                aria-label="Project title"
-              />
-            ) : (
+            <div className="popover-anchor" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
-                className="stage-title-btn"
-                onClick={() => setEditingTitle(true)}
-                title="Click to rename project"
+                className="stage-icon-btn"
+                onClick={() => {
+                  setShowShapeMenu(false);
+                  setShowLightPopover(false);
+                  setShowOverflowMenu((v) => !v);
+                }}
+                title="More Tools"
+                aria-label="More Tools"
               >
-                <span className="stage-title-name">{doc.title}</span>
-                <span className="stage-title-state">— {isDirty ? "Edited" : "Saved"}</span>
+                <IconMoreHorizontal size={14} />
               </button>
-            )}
+              {showOverflowMenu && (
+                <div className="menu-popover overflow-popover-left">
+                  <button
+                    type="button"
+                    className="menu-item"
+                    disabled={!isTauriRuntime() || isBurning}
+                    onClick={() => void handleOpenProject(true)}
+                  >
+                    Open .holodisc Folder…
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    disabled={!isTauriRuntime() || isBurning}
+                    onClick={() => void handleOpenProject(false)}
+                  >
+                    Open project.json…
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    disabled={!isTauriRuntime() || isBurning}
+                    onClick={() => void handleSaveProject()}
+                  >
+                    Save Project…
+                  </button>
+                  <div className="menu-sep" />
+                  <button
+                    type="button"
+                    className="menu-item"
+                    onClick={exportZoetropeDecalSvg}
+                  >
+                    Zoetrope Decal (SVG)…
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    disabled={!isoPlan || isBurning || busyMessage !== null}
+                    onClick={() => void handleExportIso()}
+                  >
+                    Export .ISO Image…
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    onClick={() => {
+                      closePopovers();
+                      setShowSavedAssets(true);
+                    }}
+                  >
+                    Saved 3D Assets
+                  </button>
+                  <button
+                    type="button"
+                    className="menu-item"
+                    onClick={() => {
+                      closePopovers();
+                      void refreshDrives();
+                    }}
+                  >
+                    Refresh Optical Drives
+                  </button>
+                  <div className="menu-sep" />
+                  <button
+                    type="button"
+                    className="menu-item"
+                    onClick={() => {
+                      closePopovers();
+                      setShowSettings(true);
+                    }}
+                  >
+                    Settings…
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Center 3-Mode Pill: Design | Animate | Mixtape */}
@@ -1234,7 +1418,7 @@ export function App() {
             </button>
           </div>
 
-          {/* Right Drive Status + Overflow Menu + Burn Disc Pill */}
+          {/* Right Drive Status + Burn Disc Pill */}
           <div className="stage-header-right">
             <button
               type="button"
@@ -1247,80 +1431,6 @@ export function App() {
               />
               <span>{driveStatusText}</span>
             </button>
-
-            <div className="popover-anchor" onClick={(e) => e.stopPropagation()}>
-              <button
-                type="button"
-                className="stage-circle-btn"
-                onClick={() => {
-                  setShowShapeMenu(false);
-                  setShowLightPopover(false);
-                  setShowOverflowMenu((v) => !v);
-                }}
-                title="Project & ISO actions"
-                aria-label="More actions"
-              >
-                <IconMoreHorizontal size={14} />
-              </button>
-              {showOverflowMenu && (
-                <div className="menu-popover overflow-popover">
-                  <button
-                    type="button"
-                    className="menu-item"
-                    disabled={!isTauriRuntime() || isBurning}
-                    onClick={() => void handleOpenProject(true)}
-                  >
-                    Open .holodisc Folder…
-                  </button>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    disabled={!isTauriRuntime() || isBurning}
-                    onClick={() => void handleOpenProject(false)}
-                  >
-                    Open project.json…
-                  </button>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    disabled={!isTauriRuntime() || isBurning}
-                    onClick={() => void handleSaveProject()}
-                  >
-                    Save Project…
-                  </button>
-                  <div className="menu-sep" />
-                  <button
-                    type="button"
-                    className="menu-item"
-                    disabled={!isoPlan || isBurning || busyMessage !== null}
-                    onClick={() => void handleExportIso()}
-                  >
-                    Export .ISO Image…
-                  </button>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    onClick={() => {
-                      closePopovers();
-                      void refreshDrives();
-                    }}
-                  >
-                    Refresh Optical Drives
-                  </button>
-                  <div className="menu-sep" />
-                  <button
-                    type="button"
-                    className="menu-item"
-                    onClick={() => {
-                      closePopovers();
-                      setShowSettings(true);
-                    }}
-                  >
-                    Settings…
-                  </button>
-                </div>
-              )}
-            </div>
 
             <button
               type="button"
@@ -1345,6 +1455,7 @@ export function App() {
             cameraPitchDeg={cameraPitchDeg}
             showBowtieGuide={showBowtieGuide}
             showGridGuide={showGridGuide}
+            cameraLocked={cameraLocked}
             darkWedgeHalfAngleDeg={activeViewingPreset.darkWedgeHalfAngleDeg}
             spiralShearTrimDeg={doc.spiralShearTrimDeg}
             onCameraChange={(t, a, p) => {
@@ -1395,22 +1506,32 @@ export function App() {
 
             <button
               type="button"
+              className={`dock-circle-btn ${showGridGuide ? "dock-circle-active" : ""}`}
+              onClick={() => setShowGridGuide((v) => !v)}
+              title="Show Radial Guides"
+              aria-label="Show Radial Guides"
+            >
+              <IconGrid size={13} />
+            </button>
+
+            <button
+              type="button"
+              className={`dock-circle-btn ${snapEnabled ? "dock-circle-active" : ""}`}
+              onClick={() => setSnapEnabled((v) => !v)}
+              title="Snap to Guide Rings & Angles"
+              aria-label="Snap to Grid"
+            >
+              <IconSnap size={13} />
+            </button>
+
+            <button
+              type="button"
               className={`dock-circle-btn ${showBowtieGuide ? "dock-circle-active" : ""}`}
               onClick={() => setShowBowtieGuide((v) => !v)}
               title="Toggle 12:00 / 6:00 Bowtie Sweet-Spot Guide"
               aria-label="Toggle Bowtie Guide"
             >
               <IconBowtie size={13} />
-            </button>
-
-            <button
-              type="button"
-              className={`dock-circle-btn ${showGridGuide ? "dock-circle-active" : ""}`}
-              onClick={() => setShowGridGuide((v) => !v)}
-              title="Toggle Radial Alignment Rings"
-              aria-label="Toggle Alignment Rings"
-            >
-              <IconGrid size={13} />
             </button>
 
             <div className="popover-anchor">
@@ -1483,10 +1604,21 @@ export function App() {
 
             <button
               type="button"
+              className={`dock-circle-btn ${cameraLocked ? "dock-circle-active" : ""}`}
+              onClick={() => setCameraLocked((v) => !v)}
+              title={cameraLocked ? "Unlock Camera Orbit" : "Lock Camera Orbit"}
+              aria-label={cameraLocked ? "Unlock Camera Orbit" : "Lock Camera Orbit"}
+            >
+              {cameraLocked ? <IconLock size={13} /> : <IconUnlock size={13} />}
+            </button>
+
+            <button
+              type="button"
               className="dock-icon-btn"
               onClick={() => {
                 setAutoSpin(false);
                 setSpinDeg(0);
+                setCameraLocked(false);
                 applyViewingPreset(viewingPresetId);
               }}
               title="Reset camera & light"
@@ -2054,11 +2186,20 @@ export function App() {
                           type="range"
                           min={26}
                           max={55}
-                          step={0.5}
+                          step={snapEnabled ? 2 : 0.5}
                           value={selectedLayer.radiusMm}
-                          onChange={(e) =>
-                            updateSelectedLayer({ radiusMm: Number(e.target.value) })
-                          }
+                          onChange={(e) => {
+                            let val = Number(e.target.value);
+                            if (snapEnabled) {
+                              for (const r of [30, 34, 41, 50]) {
+                                if (Math.abs(val - r) <= 1.2) {
+                                  val = r;
+                                  break;
+                                }
+                              }
+                            }
+                            updateSelectedLayer({ radiusMm: val });
+                          }}
                         />
                       </InspectorField>
 
@@ -2073,7 +2214,7 @@ export function App() {
                           type="range"
                           min={0}
                           max={360}
-                          step={1}
+                          step={snapEnabled ? 15 : 1}
                           value={selectedLayer.angleDeg}
                           onChange={(e) =>
                             updateSelectedLayer({ angleDeg: Number(e.target.value) })
@@ -2413,7 +2554,6 @@ export function App() {
                     value={doc.title}
                     onChange={(e) => {
                       setDoc((prev) => ({ ...prev, title: e.target.value }));
-                      setIsDirty(true);
                     }}
                     aria-label="Disc title"
                   />
@@ -2618,6 +2758,43 @@ export function App() {
         onDefaultSpeedChange={setSpeed}
         onEjectAfterChange={setEjectAfter}
         onClose={() => setShowSettings(false)}
+      />
+
+      <SavedAssetsModal
+        open={showSavedAssets}
+        assets={savedAssets}
+        onInsertAsset={(asset) => {
+          try {
+            const mesh = parseObjMesh(asset.objText, asset.name);
+            addLayer(
+              createShapeLayer("star", {
+                name: asset.name,
+                customMesh: mesh,
+                objText: asset.objText,
+              }),
+            );
+            setShowSavedAssets(false);
+            setStatusNotice({ kind: "ok", text: `Added ${asset.name} from Saved 3D Assets.` });
+          } catch (err) {
+            setStatusNotice({ kind: "error", text: String(err) });
+          }
+        }}
+        onDeleteAsset={(id) => {
+          setSavedAssets((prev) => {
+            const next = prev.filter((a) => a.id !== id);
+            try {
+              localStorage.setItem("holodisc.saved3dAssets.v1", JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            return next;
+          });
+        }}
+        onImportNew={() => {
+          setShowSavedAssets(false);
+          meshInputRef.current?.click();
+        }}
+        onClose={() => setShowSavedAssets(false)}
       />
     </div>
   );
