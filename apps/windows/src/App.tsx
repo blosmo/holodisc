@@ -342,8 +342,20 @@ export function App() {
     try {
       const list = await listDrives();
       setDrives(list);
-      if (list.length > 0 && !list.some((d) => d.id === selectedDriveId)) {
-        setSelectedDriveId(list[0].id);
+      const preferredPhysical =
+        list.find(
+          (d) =>
+            !d.isVirtual &&
+            !d.product.toUpperCase().includes("VIRTUAL") &&
+            !d.displayName.toUpperCase().includes("VIRTUAL"),
+        ) ?? list.find((d) => !d.isVirtual);
+      if (list.length > 0) {
+        const current = list.find((d) => d.id === selectedDriveId);
+        if (!current) {
+          setSelectedDriveId((preferredPhysical ?? list[0]).id);
+        } else if (current.isVirtual && preferredPhysical) {
+          setSelectedDriveId(preferredPhysical.id);
+        }
       }
     } catch (err) {
       setStatusNotice({ kind: "error", text: String(err) });

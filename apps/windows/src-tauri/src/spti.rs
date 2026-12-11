@@ -521,6 +521,18 @@ mod win32_spti {
                 virtual_profile: None,
             });
         }
+        // Prefer real physical BD/DVD burners ahead of VM-emulated Virtual DVD-ROM drives.
+        drives.sort_by_key(|d| {
+            let p = d.product.to_ascii_uppercase();
+            let v = d.vendor.to_ascii_uppercase();
+            if p.contains("VIRTUAL") || v.contains("VIRTUAL") {
+                2u8
+            } else if p.contains("BD") {
+                0u8
+            } else {
+                1u8
+            }
+        });
         drives
     }
 
