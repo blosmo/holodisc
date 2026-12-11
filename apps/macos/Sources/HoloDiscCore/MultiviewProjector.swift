@@ -647,8 +647,13 @@ public enum MultiviewProjector {
             li < project.layers.count ? project.layers[li].stereoViewMask : 0xFF
         }
         let pxScale = Double(G - 1) / (2.0 * extent)
-        let cosTable = (0..<angularBins).map { ai in cos((Double(ai) + 0.5) / Double(angularBins) * 2 * .pi) }
-        let sinTable = (0..<angularBins).map { ai in sin((Double(ai) + 0.5) / Double(angularBins) * 2 * .pi) }
+        let invAngular = (2.0 * Double.pi) / Double(angularBins)
+        let cosTable: [Double] = (0..<angularBins).map { ai -> Double in
+            cos((Double(ai) + 0.5) * invAngular)
+        }
+        let sinTable: [Double] = (0..<angularBins).map { ai -> Double in
+            sin((Double(ai) + 0.5) * invAngular)
+        }
 
         /// Upright horizontal parallax unit vector for a given 2D point on the disc.
         @Sendable func stereoAxis(x: Double, y: Double) -> SIMD2<Double> {
