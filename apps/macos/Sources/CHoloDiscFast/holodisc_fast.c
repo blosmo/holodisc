@@ -733,7 +733,7 @@ bd_plan_stats_t hd_trellis_design_cluster(const hd_cluster_plan_t *plan,
     const double max_r_design = r_max - 1e-9;
     const int32_t radial_bins = plan->radial_bins;
     const int32_t angular_bins = plan->angular_bins;
-    if (radial_bins <= 0 || angular_bins <= 0 || r_max <= r_min) return;
+    if (radial_bins <= 0 || angular_bins <= 0 || r_max <= r_min) return empty_stats;
     const double r_span_inv = (double)radial_bins / (r_max - r_min);
     const uint8_t filler = plan->filler;
 

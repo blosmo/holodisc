@@ -523,6 +523,30 @@ mod win32_spti {
         }
         drives
     }
+
+    #[cfg(test)]
+    mod win32_tests {
+        use super::*;
+
+        #[test]
+        fn sptd_struct_matches_ntddscsi_abi() {
+            #[cfg(target_pointer_width = "64")]
+            assert_eq!(size_of::<ScsiPassThroughDirect>(), 56);
+            #[cfg(target_pointer_width = "32")]
+            assert_eq!(size_of::<ScsiPassThroughDirect>(), 44);
+            assert!(
+                offset_of!(ScsiPassThroughDirectWithBuffer, sense)
+                    >= size_of::<ScsiPassThroughDirect>()
+            );
+        }
+
+        #[test]
+        fn win32_drive_enumeration_and_virtual_fallback_succeed() {
+            let drives = list_available_drives();
+            assert!(drives.iter().any(|d| d.id == "virtual://bdr"));
+            assert!(drives.iter().any(|d| d.id == "virtual://dvdr"));
+        }
+    }
 }
 
 pub fn list_available_drives() -> Vec<OpticalDrive> {
