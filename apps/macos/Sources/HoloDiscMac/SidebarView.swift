@@ -69,14 +69,9 @@ struct SidebarView: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Spacer(minLength: 4)
-
-            SidebarHomeButton {
-                model.returnToHome()
-            }
         }
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
+        .padding(.vertical, 8)
+        .padding(.horizontal, 9)
         .background(
             isSelected ? Theme.accent.opacity(0.16) : Theme.surfaceSubtle,
             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -693,28 +688,6 @@ private struct SidebarLayerRow: View {
 }
 
 // MARK: - Pinned Quick Add Tile & Footer Controls
-
-private struct SidebarHomeButton: View {
-    let action: () -> Void
-    @State private var hovered = false
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "house")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(hovered ? .primary : .secondary)
-                .frame(width: 26, height: 26)
-                .background(
-                    hovered ? Theme.surfaceHover : .clear,
-                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .accessibilityLabel("Home")
-    }
-}
 
 private struct SidebarQuickTile: View {
     let title: String

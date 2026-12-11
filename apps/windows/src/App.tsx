@@ -953,18 +953,6 @@ export function App() {
               <div className="disc-overview-title">{doc.title}</div>
               <div className="disc-overview-sub">{RENDER_STYLE_LABELS[doc.renderStyle]}</div>
             </div>
-            <button
-              type="button"
-              className="icon-ghost"
-              title="Home & Templates"
-              aria-label="Home and Templates"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowHome(true);
-              }}
-            >
-              <IconHome size={14} />
-            </button>
           </div>
 
           {/* Quick Add 2x2 + Import File */}
@@ -1153,6 +1141,16 @@ export function App() {
       <main className="stage">
         <header className="stage-header">
           <div className="stage-header-left">
+            <button
+              type="button"
+              className="stage-icon-btn"
+              onClick={() => setShowHome(true)}
+              title="Home & Templates"
+              aria-label="Home and Templates"
+            >
+              <IconHome size={14} />
+            </button>
+            <span className="stage-sep" />
             <button
               type="button"
               className="stage-icon-btn"

@@ -387,6 +387,14 @@ body,
   cursor: default;
 }
 
+.stage-sep {
+  width: 1px;
+  height: 15px;
+  background: rgba(255, 255, 255, 0.12);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
 .stage-title-btn {
   appearance: none;
   background: transparent;

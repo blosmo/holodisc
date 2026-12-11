@@ -391,6 +391,13 @@ struct ContentView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            Button { model.returnToHome() } label: {
+                Label("Home", systemImage: "house")
+            }
+            .help("Home (⇧⌘H)")
+        }
+
         ToolbarItemGroup(placement: .navigation) {
             Button { model.undo() } label: {
                 Label("Undo", systemImage: "arrow.uturn.backward")
