@@ -59,6 +59,14 @@ export function IconCube({ size = 14, ...p }: IconProps) {
   );
 }
 
+export function IconStar({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <polygon points="12 3 14.8 8.7 21 9.6 16.5 14 17.6 20.2 12 17.2 6.4 20.2 7.5 14 3 9.6 9.2 8.7 12 3" />
+    </svg>
+  );
+}
+
 export function IconType({ size = 14, ...p }: IconProps) {
   return (
     <svg {...base(size)} {...p}>
@@ -75,6 +83,16 @@ export function IconImage({ size = 14, ...p }: IconProps) {
       <rect x="3" y="4" width="18" height="16" rx="2" />
       <circle cx="8.5" cy="9.5" r="1.5" />
       <path d="m21 15-5-5L5 20" />
+    </svg>
+  );
+}
+
+export function IconImport({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M12 3v12" />
+      <path d="m7 10 5 5 5-5" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
     </svg>
   );
 }
@@ -185,6 +203,193 @@ export function IconClose({ size = 15, ...p }: IconProps) {
     <svg {...base(size)} {...p}>
       <line x1="6" y1="6" x2="18" y2="18" />
       <line x1="18" y1="6" x2="6" y2="18" />
+    </svg>
+  );
+}
+
+export function IconChevronLeft({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="m15 18-6-6 6-6" />
+    </svg>
+  );
+}
+
+export function IconChevronRight({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+export function IconChevronDown({ size = 12, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="m6 9 6 6 6-6" />
+    </svg>
+  );
+}
+
+export function IconSparkles({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="m12 3 1.6 4.4L18 9l-4.4 1.6L12 15l-1.6-4.4L6 9l4.4-1.6L12 3Z" />
+      <path d="M5 17l.7 1.8L7.5 19.5l-1.8.7L5 22l-.7-1.8-1.8-.7 1.8-.7L5 17Z" />
+    </svg>
+  );
+}
+
+export function IconMoreHorizontal({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconArrowUp({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M12 19V5" />
+      <path d="m6 11 6-6 6 6" />
+    </svg>
+  );
+}
+
+export function IconPen({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M17 3a2.83 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+    </svg>
+  );
+}
+
+export function IconFilm({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M7 5v14M17 5v14M3 9h4M3 15h4M17 9h4M17 15h4" />
+    </svg>
+  );
+}
+
+export function IconMusic({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </svg>
+  );
+}
+
+export function IconSun({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+    </svg>
+  );
+}
+
+export function IconGrid({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M3 12h18M12 3v18" />
+    </svg>
+  );
+}
+
+export function IconBowtie({ size = 14, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M5.6 5.6 18.4 18.4M18.4 5.6 5.6 18.4" />
+    </svg>
+  );
+}
+
+export function IconSnap({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="12" r="6" />
+      <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
+    </svg>
+  );
+}
+
+export function IconMirror({ size = 13, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <line x1="12" y1="3" x2="12" y2="21" strokeDasharray="2 2.5" />
+      <polygon points="9 7 4 17 9 17 9 7" />
+      <polygon points="15 7 20 17 15 17 15 7" />
+    </svg>
+  );
+}
+
+/* Symmetry 3x2 visual tile icons matching macOS Inspector */
+export function IconSymOff({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="12" r="6.5" />
+    </svg>
+  );
+}
+
+export function IconSymLR({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <line x1="12" y1="4" x2="12" y2="20" strokeDasharray="2 2" />
+      <polygon points="9 8 4.5 16 9 16 9 8" />
+      <polygon points="15 8 19.5 16 15 16 15 8" />
+    </svg>
+  );
+}
+
+export function IconSymTB({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <line x1="4" y1="12" x2="20" y2="12" strokeDasharray="2 2" />
+      <polygon points="8 9 16 4.5 16 9 8 9" />
+      <polygon points="8 15 16 19.5 16 15 8 15" />
+    </svg>
+  );
+}
+
+export function IconSymQuad({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <rect x="4.5" y="4.5" width="5.5" height="5.5" rx="1" />
+      <rect x="14" y="4.5" width="5.5" height="5.5" rx="1" />
+      <rect x="4.5" y="14" width="5.5" height="5.5" rx="1" />
+      <rect x="14" y="14" width="5.5" height="5.5" rx="1" />
+    </svg>
+  );
+}
+
+export function IconSymRadial({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="5.5" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="17.6" cy="8.8" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="17.6" cy="15.2" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="18.5" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="6.4" cy="15.2" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="6.4" cy="8.8" r="1.6" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function IconSymKaleid({ size = 15, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9" />
+      <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
     </svg>
   );
 }

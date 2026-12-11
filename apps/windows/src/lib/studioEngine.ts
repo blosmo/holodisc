@@ -498,19 +498,29 @@ export function createDocumentFromTemplate(template: TemplateId): StudioDocument
     case "starter":
       return {
         ...base,
-        title: "HoloDisc Starter",
+        title: "HOLODISC",
         layers: [
-          createShapeLayer("star", {
-            radiusMm: 40,
-            angleDeg: 270,
-            scale: 11.5,
-            yaw3DDeg: 18,
-            pitch3DDeg: 14,
-            spectralTint: "warmGold",
-          }),
           createCurvedTextLayer("HOLODISC · 2026", {
-            radiusMm: 50.5,
+            radiusMm: 50.0,
             angleDeg: 90,
+            zOffsetMm: 0,
+            spectralTint: "neutral",
+            text: {
+              text: "HOLODISC · 2026",
+              fontFamily: "Segoe UI",
+              fontStyle: "700",
+              fontSizeMm: 5.6,
+              trackingEm: 0.14,
+              extrusionDepthMm: 0.4,
+              flipForBottomArc: false,
+            },
+          }),
+          createShapeLayer("star", {
+            radiusMm: 39.5,
+            angleDeg: 270,
+            scale: 12.2,
+            yaw3DDeg: 0,
+            pitch3DDeg: 0,
             spectralTint: "neutral",
           }),
         ],

@@ -50,16 +50,16 @@ export interface ViewingPresetSpec {
 export const VIEWING_PRESETS: readonly ViewingPresetSpec[] = [
   {
     id: "benchDefault",
-    label: "Studio Bench",
-    shortLabel: "Studio",
+    label: "3D Studio",
+    shortLabel: "3D Studio",
     viewingGuide:
       "Hold a point flashlight at ~35° elevation, or close to your head/disc axis to widen the bright sweet spot, and tilt gently.",
     showsBowtieGuide: false,
     darkWedgeHalfAngleDeg: 0,
     lightAzimuthDeg: 225,
     lightElevationDeg: 35,
-    tiltDeg: 6,
-    cameraPitchDeg: 58,
+    tiltDeg: 0,
+    cameraPitchDeg: 86,
   },
   {
     id: "bdWideStereo",

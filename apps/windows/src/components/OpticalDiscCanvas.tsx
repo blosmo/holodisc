@@ -10,6 +10,7 @@ interface OpticalDiscCanvasProps {
   spinDeg: number;
   cameraPitchDeg: number;
   showBowtieGuide: boolean;
+  showGridGuide: boolean;
   darkWedgeHalfAngleDeg: number;
   spiralShearTrimDeg: number;
   onCameraChange: (tiltDeg: number, azimuthDeg: number, pitchDeg: number) => void;
@@ -51,6 +52,7 @@ export function OpticalDiscCanvas({
   spinDeg,
   cameraPitchDeg,
   showBowtieGuide,
+  showGridGuide,
   darkWedgeHalfAngleDeg,
   spiralShearTrimDeg,
   onCameraChange,
@@ -68,7 +70,7 @@ export function OpticalDiscCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const logical = 540;
+    const logical = 620;
     const size = Math.round(logical * dpr);
     if (canvas.width !== size || canvas.height !== size) {
       canvas.width = size;
@@ -81,12 +83,12 @@ export function OpticalDiscCanvas({
     const data = img.data;
     const cx = size / 2;
     const cy = size / 2;
-    const outerPx = size * 0.465;
+    const outerPx = size * 0.478;
     const mmPerPx = 60.0 / outerPx;
     const azRad = (azimuthDeg * Math.PI) / 180;
     const spinRad = (spinDeg * Math.PI) / 180;
     const shearRad = (spiralShearTrimDeg * Math.PI) / 180;
-    const tiltFactor = tiltDeg / 32.0;
+    const tiltFactor = tiltDeg / 30.0;
 
     const R = field.radialBins;
     const A = field.angularBins;
@@ -107,15 +109,23 @@ export function OpticalDiscCanvas({
           continue;
         }
 
-        // Clamping hub ring (7.5 - 22.5 mm) with crisp polycarbonate rim
-        if (rMm < 22.5) {
-          const ringRim = Math.abs(rMm - 16.5) < 0.45 || Math.abs(rMm - 7.9) < 0.4;
-          const shade = rMm < 16.5 ? 18 : 29;
-          const boost = ringRim ? 26 : 0;
-          data[idx] = shade + boost;
-          data[idx + 1] = shade + 3 + boost;
-          data[idx + 2] = shade + 9 + boost;
-          data[idx + 3] = 236;
+        // Clamping hub ring (7.5 - 22.8 mm) matching macOS Metal disc polycarbonate look
+        if (rMm < 22.8) {
+          if (rMm < 14.8) {
+            const innerRim = Math.abs(rMm - 7.9) < 0.4 || Math.abs(rMm - 14.5) < 0.45;
+            const shade = innerRim ? 92 : 52;
+            data[idx] = shade;
+            data[idx + 1] = shade + 2;
+            data[idx + 2] = shade + 6;
+            data[idx + 3] = 245;
+          } else {
+            const midRim = Math.abs(rMm - 16.4) < 0.4 || Math.abs(rMm - 22.3) < 0.4;
+            const shade = midRim ? 64 : 26;
+            data[idx] = shade;
+            data[idx + 1] = shade + 2;
+            data[idx + 2] = shade + 7;
+            data[idx + 3] = 250;
+          }
           continue;
         }
 
@@ -123,9 +133,16 @@ export function OpticalDiscCanvas({
         const theta = Math.atan2(-dy, dx);
         const relAngle = theta - azRad;
 
-        let rCol = format === "dvdr" ? 17 : 8;
-        let gCol = format === "dvdr" ? 18 : 10;
-        let bCol = format === "dvdr" ? 26 : 15;
+        // Crisp neutral-slate polycarbonate dark field (matches macOS Metal disc substrate)
+        let rCol = format === "dvdr" ? 26 : 22;
+        let gCol = format === "dvdr" ? 27 : 24;
+        let bCol = format === "dvdr" ? 38 : 34;
+
+        // Subtle anisotropic light sheen ray across the disc like real BD-R polycarbonate
+        const sheen = Math.pow(Math.max(0, Math.cos(relAngle + 0.55)), 9.0) * 0.22;
+        rCol += sheen * 92;
+        gCol += sheen * 76;
+        bCol += sheen * 168;
 
         // DVD-R 0.74 um radial rainbow shimmer
         if (format === "dvdr" && rMm >= 24.0 && rMm <= 58.0) {
@@ -139,43 +156,62 @@ export function OpticalDiscCanvas({
 
         if (rMm >= rMin && rMm <= field.rMaxMm) {
           const rNorm = (rMm - rMin) / rSpan;
-          const ri = Math.min(R - 1, Math.max(0, Math.floor(rNorm * R)));
+          const rf = Math.max(0, Math.min(R - 1.001, rNorm * (R - 1)));
+          const r0 = Math.floor(rf);
+          const r1 = Math.min(R - 1, r0 + 1);
+          const tr = rf - r0;
+
           let sampleTheta = (theta - spinRad + shearRad * rNorm * 0.12) % twoPi;
           if (sampleTheta < 0) sampleTheta += twoPi;
-          const ai = Math.min(A - 1, Math.floor((sampleTheta / twoPi) * A));
-          const cellIdx = ri * A + ai;
-          const brightness = field.field[cellIdx];
+          const af = (sampleTheta / twoPi) * A;
+          const a0 = Math.floor(af) % A;
+          const a1 = (a0 + 1) % A;
+          const ta = af - Math.floor(af);
 
-          if (brightness > 0.02) {
-            const tintCode = field.tintMap[cellIdx] ?? 0;
-            const zMm = field.depthMap[cellIdx] ?? 0;
-            const tangentialAlignment = Math.pow(Math.abs(Math.sin(relAngle)), 0.62);
+          const c00 = r0 * A + a0;
+          const c01 = r0 * A + a1;
+          const c10 = r1 * A + a0;
+          const c11 = r1 * A + a1;
+
+          const b0 = field.field[c00] * (1 - ta) + field.field[c01] * ta;
+          const b1 = field.field[c10] * (1 - ta) + field.field[c11] * ta;
+          const brightness = b0 * (1 - tr) + b1 * tr;
+
+          if (brightness > 0.015) {
+            const nearestIdx = (tr < 0.5 ? r0 : r1) * A + (ta < 0.5 ? a0 : a1);
+            const tintCode = field.tintMap[nearestIdx] ?? 0;
+            const z0 = (field.depthMap[c00] ?? 0) * (1 - ta) + (field.depthMap[c01] ?? 0) * ta;
+            const z1 = (field.depthMap[c10] ?? 0) * (1 - ta) + (field.depthMap[c11] ?? 0) * ta;
+            const zMm = z0 * (1 - tr) + z1 * tr;
+            const tangentialAlignment = Math.pow(Math.abs(Math.sin(relAngle)), 0.52);
             const waveRaw =
-              455 +
-              Math.sin(relAngle + tiltFactor * 1.45 + zMm * 0.045) * 95 +
-              rNorm * 38 +
+              462 +
+              Math.sin(relAngle * 1.15 + tiltFactor * 1.45 + zMm * 0.045) * 95 +
+              rNorm * 42 +
               (TINT_WAVE_SHIFT_NM[tintCode] ?? 0);
             const [sr, sg, sb] = wavelengthToRgb(Math.max(400, Math.min(690, waveRaw)));
-            const gain = brightness * (0.48 + 0.88 * tangentialAlignment);
-            // Neutral silver mixes spectral highlight with crisp white luminance
-            const whiteMix = tintCode === 0 ? 0.34 : 0.12;
-            rCol += (sr * (1 - whiteMix) + whiteMix) * gain * 242;
-            gCol += (sg * (1 - whiteMix) + whiteMix) * gain * 242;
-            bCol += (sb * (1 - whiteMix) + whiteMix) * gain * 250;
+            const gain = brightness * (0.56 + 0.82 * tangentialAlignment);
+            // Neutral silver mixes iridescent pastel diffraction with luminous highlight
+            const whiteMix = tintCode === 0 ? 0.36 : 0.14;
+            rCol += (sr * (1 - whiteMix) + whiteMix) * gain * 238;
+            gCol += (sg * (1 - whiteMix) + whiteMix) * gain * 238;
+            bCol += (sb * (1 - whiteMix) + whiteMix) * gain * 246;
           }
 
-          // Fine concentric optical spiral shimmer
-          const groove = Math.sin(rPx * 1.65) * 0.028;
-          rCol += groove * 72;
-          gCol += groove * 84;
-          bCol += groove * 104;
+          // Fine concentric optical groove shimmer
+          const groove = Math.sin(rPx * 1.55) * 0.018;
+          rCol += groove * 60;
+          gCol += groove * 68;
+          bCol += groove * 88;
         }
 
-        // Specular bevel on outer edge and hub ring
-        if (rMm > 58.9 || Math.abs(rMm - 23.0) < 0.45) {
-          rCol += 30;
-          gCol += 36;
-          bCol += 48;
+        // Sleek outer polycarbonate silver bevel (58.6 - 60.0 mm) matching macOS disc rim
+        if (rMm >= 58.6) {
+          const rimFactor = 1 - Math.abs(rMm - 59.35) / 0.85;
+          const rimLift = Math.max(0.25, rimFactor) * 98;
+          rCol = Math.min(255, rCol + rimLift);
+          gCol = Math.min(255, gCol + rimLift + 4);
+          bCol = Math.min(255, bCol + rimLift + 12);
         }
 
         data[idx] = Math.max(0, Math.min(255, Math.round(rCol)));
@@ -186,6 +222,32 @@ export function OpticalDiscCanvas({
     }
 
     ctx.putImageData(img, 0, 0);
+
+    // Optional radial alignment rings & cardinal ticks
+    if (showGridGuide) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.24)";
+      ctx.lineWidth = 1 * dpr;
+      ctx.setLineDash([4 * dpr, 4 * dpr]);
+      for (const ringMm of [24, 34, 41, 50, 58]) {
+        ctx.beginPath();
+        ctx.arc(0, 0, (ringMm / 60) * outerPx, 0, twoPi);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.2)";
+      const rIn = (24 / 60) * outerPx;
+      const rOut = (58 / 60) * outerPx;
+      for (const aDeg of [0, 90, 180, 270]) {
+        const a = (aDeg * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a) * rIn, Math.sin(a) * rIn);
+        ctx.lineTo(Math.cos(a) * rOut, Math.sin(a) * rOut);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // Optional Bowtie Sweet-Spot Overlay Guide (12:00 / 6:00 bright arcs vs 3:00 / 9:00 dim wedges)
     if (showBowtieGuide) {
@@ -218,6 +280,7 @@ export function OpticalDiscCanvas({
     azimuthDeg,
     spinDeg,
     showBowtieGuide,
+    showGridGuide,
     darkWedgeHalfAngleDeg,
     spiralShearTrimDeg,
   ]);
@@ -251,7 +314,6 @@ export function OpticalDiscCanvas({
           const dy = e.clientY - dragRef.current.y;
           const nextAz = (dragRef.current.az + dx * 0.55 + 360) % 360;
           const nextTilt = Math.max(-25, Math.min(25, dragRef.current.tilt + dx * 0.14));
-          // Vertical drag tilts camera elevation smoothly inside top hemisphere [24°, 86°]
           const nextPitch = Math.max(24, Math.min(86, dragRef.current.pitch - dy * 0.22));
           onCameraChange(nextTilt, nextAz, nextPitch);
         }}
