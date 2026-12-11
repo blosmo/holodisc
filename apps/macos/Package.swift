@@ -30,6 +30,7 @@ let package = Package(
     products: [
         .executable(name: "HoloDiscMac", targets: ["HoloDiscMac"]),
         .executable(name: "HoloDiscLiveActivity", targets: ["HoloDiscLiveActivity"]),
+        .executable(name: "HoloDiscInstaller", targets: ["HoloDiscInstaller"]),
         .executable(name: "holodisc-mcp", targets: ["HoloDiscMCP"]),
         .library(name: "HoloDiscCore", targets: ["HoloDiscCore"]),
         .library(name: "HoloDiscLiveActivityModel", targets: ["HoloDiscLiveActivityModel"]),
@@ -96,6 +97,12 @@ let package = Package(
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("WidgetKit"),
                 .unsafeFlags(["-Xlinker", "-application_extension"]),
+            ]
+        ),
+        .executableTarget(
+            name: "HoloDiscInstaller",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
             ]
         ),
         .executableTarget(

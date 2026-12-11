@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, optionally Developer-ID sign + Apple-notarize, and package HoloDisc for macOS:
 #   - HoloDisc-<ver>-macOS-<arch>.pkg  (double-click native macOS installer → /Applications + auto-launch)
-#   - HoloDisc-<ver>-macOS-<arch>.dmg  (drag-to-Applications DMG: HoloDisc.app + Applications shortcut)
+#   - HoloDisc-<ver>-macOS-<arch>.dmg  (double-click Install HoloDisc.app DMG with custom Retina layout)
 #   - HoloDisc-<ver>-macOS-<arch>.zip  (direct archive for CLI / Homebrew / fallback)
 #   - SHA256SUMS.txt
 #
@@ -233,12 +233,82 @@ if [ -n "${DEVELOPER_ID_INSTALLER:-}" ]; then
 fi
 productbuild "${PRODUCTBUILD_ARGS[@]}" "$PKG_PATH" >/dev/null
 
-# 3. Traditional drag-to-Applications DMG (HoloDisc.app + Applications symlink + custom Retina layout)
-echo "▸ Building drag-to-Applications DMG $DMG_NAME"
+# 3. Double-click installer DMG (Parallels-style single-icon Install HoloDisc.app + custom Retina layout)
+echo "▸ Building Install HoloDisc.app helper"
+(
+  cd "$ROOT_DIR"
+  swift build -c release --product HoloDiscInstaller >/dev/null
+)
+INSTALLER_BIN_DIR="$(cd "$ROOT_DIR" && swift build -c release --show-bin-path)"
+INSTALLER_BIN="$INSTALLER_BIN_DIR/HoloDiscInstaller"
+BUILD_NUM="$(/usr/bin/plutil -extract CFBundleVersion raw "$APP_BUNDLE/Contents/Info.plist" 2>/dev/null || echo "1")"
+
+INSTALLER_BUNDLE="$WORK_DIR/Install HoloDisc.app"
+mkdir -p "$INSTALLER_BUNDLE/Contents/MacOS" "$INSTALLER_BUNDLE/Contents/Resources"
+cp "$INSTALLER_BIN" "$INSTALLER_BUNDLE/Contents/MacOS/InstallHoloDisc"
+chmod +x "$INSTALLER_BUNDLE/Contents/MacOS/InstallHoloDisc"
+
+if [ -f "$APP_BUNDLE/Contents/Resources/Assets.car" ]; then
+  cp "$APP_BUNDLE/Contents/Resources/Assets.car" "$INSTALLER_BUNDLE/Contents/Resources/Assets.car"
+fi
+if [ -f "$APP_BUNDLE/Contents/Resources/AppIcon.icns" ]; then
+  cp "$APP_BUNDLE/Contents/Resources/AppIcon.icns" "$INSTALLER_BUNDLE/Contents/Resources/AppIcon.icns"
+elif [ -f "$APP_BUNDLE/Contents/Resources/HoloDisc.icns" ]; then
+  cp "$APP_BUNDLE/Contents/Resources/HoloDisc.icns" "$INSTALLER_BUNDLE/Contents/Resources/AppIcon.icns"
+fi
+
+cat > "$INSTALLER_BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>Install HoloDisc</string>
+  <key>CFBundleExecutable</key>
+  <string>InstallHoloDisc</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIconName</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>org.holodisc.installer</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Install HoloDisc</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>${VERSION}</string>
+  <key>CFBundleVersion</key>
+  <string>${BUILD_NUM}</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+PLIST
+
+# Embed the already signed & stapled HoloDisc.app inside Install HoloDisc.app/Contents/Resources
+# so App Translocation never separates the installer from its payload.
+ditto "$APP_BUNDLE" "$INSTALLER_BUNDLE/Contents/Resources/HoloDisc.app"
+
+if [ -n "${DEVELOPER_ID_APP:-}" ]; then
+  echo "▸ Signing Install HoloDisc.app with Developer ID ($DEVELOPER_ID_APP)"
+  codesign --force --options runtime --timestamp \
+    --sign "$DEVELOPER_ID_APP" "$INSTALLER_BUNDLE"
+  codesign --verify --deep --strict --verbose=2 "$INSTALLER_BUNDLE"
+else
+  codesign --force --sign - "$INSTALLER_BUNDLE"
+fi
+
+echo "▸ Building double-click installer DMG $DMG_NAME"
 DMG_STAGING="$WORK_DIR/dmg-staging"
 mkdir -p "$DMG_STAGING"
-ditto "$APP_BUNDLE" "$DMG_STAGING/HoloDisc.app"
-ln -s /Applications "$DMG_STAGING/Applications"
+ditto "$INSTALLER_BUNDLE" "$DMG_STAGING/Install HoloDisc.app"
 rm -f "$DMG_PATH" "$DMG_ALIAS_PATH"
 
 BG_SRC="$ROOT_DIR/script/dmg-background@2x.png"
@@ -248,7 +318,7 @@ if [ -f "$BG_SRC" ] && [ -f "$LAYOUT_SCRIPT" ] && command -v uvx >/dev/null 2>&1
   cp "$BG_SRC" "$DMG_STAGING/.background/background.png"
   RW_DMG="$WORK_DIR/HoloDisc-rw.dmg"
   hdiutil create \
-    -volname "HoloDisc ${VERSION}" \
+    -volname "Install HoloDisc" \
     -srcfolder "$DMG_STAGING" \
     -ov -format UDRW \
     "$RW_DMG" >/dev/null
@@ -267,7 +337,7 @@ if [ -f "$BG_SRC" ] && [ -f "$LAYOUT_SCRIPT" ] && command -v uvx >/dev/null 2>&1
   rm -f "$RW_DMG"
 else
   hdiutil create \
-    -volname "HoloDisc ${VERSION}" \
+    -volname "Install HoloDisc" \
     -srcfolder "$DMG_STAGING" \
     -ov -format UDZO \
     -imagekey zlib-level=9 \
@@ -302,7 +372,7 @@ echo "▸ Generating SHA-256 checksums"
 
 cat "$DIST_DIR/SHA256SUMS.txt"
 echo "✓ Release installers ready:"
-echo "  - $PKG_PATH (double-click installer)"
-echo "  - $DMG_PATH (drag HoloDisc.app to Applications)"
+echo "  - $PKG_PATH (double-click pkg installer)"
+echo "  - $DMG_PATH (double-click Install HoloDisc.app DMG)"
 echo "  - $DMG_ALIAS_PATH (stable latest-release download alias)"
 echo "  - $ZIP_PATH"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write a headless macOS Finder .DS_Store for the HoloDisc drag-to-Applications DMG."""
+"""Write a headless macOS Finder .DS_Store for the HoloDisc single-icon installer DMG."""
 import os
 import sys
 from ds_store import DSStore
@@ -45,15 +45,14 @@ def main() -> None:
             "gridOffsetX": 0.0,
             "gridOffsetY": 0.0,
             "gridSpacing": 100.0,
-            "iconSize": 112.0,
+            "iconSize": 144.0,
             "labelOnBottom": True,
             "showIconPreview": True,
             "showItemInfo": False,
             "textSize": 13.0,
             "viewOptionsVersion": 1,
         }
-        d["HoloDisc.app"]["Iloc"] = (168, 174)
-        d["Applications"]["Iloc"] = (432, 174)
+        d["Install HoloDisc.app"]["Iloc"] = (426, 174)
 
     print(f"Wrote Finder DMG layout to {ds_store_path}")
 

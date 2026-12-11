@@ -17,7 +17,8 @@ public extension DiscRenderSettings {
 
     /// Disc-plane point (mm) → normalised view coordinates (0…1, y down).
     func viewPoint(disc p: SIMD2<Double>, height: Double = 0, aspect: Float) -> SIMD2<Double>? {
-        let clip = viewProjection(aspect: aspect) * discModel * SIMD4(Float(p.x), Float(p.y), Float(height), 1)
+        let mvp: simd_float4x4 = viewProjection(aspect: aspect) * discModel
+        let clip: SIMD4<Float> = mvp * SIMD4<Float>(Float(p.x), Float(p.y), Float(height), 1)
         guard clip.w > 1e-6 else { return nil }
         let ndc = SIMD2(Double(clip.x / clip.w), Double(clip.y / clip.w))
         return SIMD2((ndc.x + 1) / 2, (1 - ndc.y) / 2)
