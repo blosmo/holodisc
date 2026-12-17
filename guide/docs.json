@@ -2,7 +2,9 @@
   "$schema": "https://mintlify.com/docs.json",
   "theme": "mint",
   "name": "HoloDisc",
-  "colors": { "primary": "#036B99", "light": "#7DD3FC", "dark": "#075985" },
+  "colors": { "primary": "#7250A0", "light": "#CBA4F4", "dark": "#50317C" },
+  "background": { "decoration": "gradient", "color": { "light": "#F8F8FC", "dark": "#050611" } },
+  "appearance": { "default": "dark" },
   "favicon": "/icon.png",
   "navigation": {
     "groups": [
