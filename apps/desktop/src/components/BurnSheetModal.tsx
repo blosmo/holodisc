@@ -1,3 +1,4 @@
+import { imageForSubmission, type StudioImage } from "../lib/studioBurn";
 import { BurnDetails } from "./BurnHistory";
 import { blankArtwork, stagingBytes, storageIssue } from "../lib/burnPreflight";
 import { MediaStock } from "./MediaStock";
@@ -10,7 +11,7 @@ import { CalibrationSteps, FiveRingDiagram, ConfirmPhotoTrial, useDriveCalibrati
 import { parallaxSummary, type ParallaxReport } from "../lib/parallax";
 import { batchHint, bdGeometry, matchMediaId } from "@holodisc/optical/bdStock";
 import { CD_CALIBRATION_SPOKE } from "@holodisc/optical/cd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BurnChamberWebGL } from "./BurnChamberWebGL";
 import type { DiscFormat } from "@holodisc/optical/dvd";
 import type { IsoPlan, MediaPosition } from "@holodisc/optical/isoWriter";
@@ -59,6 +60,8 @@ import {
 export { writeSpeedOptions };
 
 interface BurnSheetModalProps {
+  printImage?: StudioImage | null;
+  onApplyToProject?: () => void;
   printQueue: Pick<PrintQueueControls, "canAdd" | "addHint" | "add">;
   parallax?: ParallaxReport;
   open: boolean;
@@ -113,7 +116,7 @@ interface BurnSheetModalProps {
   driveTest?: DriveTestResult | null;
   onDriveTest?: (speed: BurnSpeed, key: string | null, guided: boolean) => void;
   onBurnCalibrationRing?: (speed: BurnSpeed, profile?: DriveProfile) => void;
-  onOpenReview?: () => void;
+  onOpenReview?: (image?: StudioImage | null) => void;
   onUseStereo3D: () => void;
   onUseRadial360?: () => void;
   onSelectDrive: (id: string) => void;
@@ -121,8 +124,8 @@ interface BurnSheetModalProps {
   onEjectDrive: () => void;
   onSpeedChange: (speed: BurnSpeed) => void;
   onEjectAfterChange: (v: boolean) => void;
-  onExportIso: () => void;
-  onStartBurn: (speed: BurnSpeed, profile?: DriveProfile) => void;
+  onExportIso: (image?: StudioImage | null) => void;
+  onStartBurn: (speed: BurnSpeed, profile?: DriveProfile, image?: StudioImage | null) => void;
   onCancelBurn: () => void;
   onClearBurnSession: () => void;
   onClose: () => void;
@@ -379,6 +382,8 @@ function BurnDiscVisualizer({
 
 export function BurnSheetModal({
   printQueue,
+  printImage,
+  onApplyToProject,
   parallax,
   open,
   calibrationOrigin,
@@ -386,7 +391,7 @@ export function BurnSheetModal({
   onCalibrate,
   onReturnToBurn,
   title,
-  field,
+  field: baseField,
   format,
   dvdFrame,
   emptyDvd = false,
@@ -400,7 +405,7 @@ export function BurnSheetModal({
   has3DModel,
   hasRadial3DTopArcMismatch = false,
   span,
-  isoPlan,
+  isoPlan: basePlan,
   mediaBytes,
   mediaPosition,
   drives,
@@ -416,7 +421,7 @@ export function BurnSheetModal({
   viewingInstruction,
   isTauri,
   hostPlatform,
-  mediaBandMm = null,
+  mediaBandMm: baseBand = null,
   tileGrid,
   tileInfos = [],
   onSelectTile,
@@ -546,7 +551,7 @@ export function BurnSheetModal({
   const driveTest = pendingTest;
   const image = driveTest ? opticalImageInfo(driveTest.tag ?? driveTest.mediaPreset) : null;
   const viewingTip = image?.viewing ?? viewingInstruction;
-  const required = isoPlan ? stagingBytes(format, isVirtual, packsFiles, isoPlan.totalBytes) : 0;
+  const required = basePlan ? stagingBytes(format, isVirtual, packsFiles, basePlan.totalBytes) : 0;
   const [free, setFree] = useState<number | null | undefined>();
   const [refresh, setRefresh] = useState(0);
   const checkSpace = open && !sessionActive && isTauriRuntime() && (required > 0 || (!isVirtual && format === "bdr"));
@@ -578,6 +583,17 @@ export function BurnSheetModal({
     effectiveSpeed === "max" ? "Choose a fixed write speed." : "Select your burner and load a matching blank BD-R.",
   );
   const profile = calibration.active ?? undefined;
+  const effectiveImage = useMemo(() => {
+    if (!printImage || !profile) return printImage;
+    try {
+      return imageForSubmission(printImage.doc, printImage, false, profile);
+    } catch {
+      return null;
+    }
+  }, [printImage, profile]);
+  const isoPlan = effectiveImage === undefined ? basePlan : effectiveImage?.plan ?? null;
+  const field = effectiveImage?.preview.field ?? baseField;
+  const mediaBandMm = effectiveImage ? effectiveImage.preview.mediaBandMm : baseBand;
   const mediaPreset = profile?.mediaPreset ?? projectPreset;
   const spiralShearTrimDeg = profile?.spiralShearTrimDeg ?? projectTrim;
   if (!open) return null;
@@ -700,7 +716,7 @@ export function BurnSheetModal({
             </div>}
           </div>
           {!sessionActive && !calibrating && onOpenReview && (
-            <button type="button" className="btn" onClick={onOpenReview}
+            <button type="button" className="btn" onClick={() => onOpenReview(effectiveImage)}
               title="Multi-angle preview, anaglyph &amp; optical checks">
               <IconListChecks size={14} /> Run Review…
             </button>
@@ -1382,7 +1398,10 @@ export function BurnSheetModal({
                 <div className="burn-advanced-box">
                   <div className="burn-drive-row">
                     <span className="burn-caption" style={{ flex: 1 }}>{discAdvice[format]}</span>
-                    <button type="button" className="btn btn-compact" onClick={onExportIso} disabled={!isoPlan || emptyDvd}>
+                    {onApplyToProject && !calibration.temporary && (
+                      <button type="button" className="btn btn-compact" onClick={onApplyToProject}>Apply to project</button>
+                    )}
+                    <button type="button" className="btn btn-compact" onClick={() => onExportIso(effectiveImage)} disabled={!isoPlan || emptyDvd}>
                       <IconImport size={13} /> Export .iso…
                     </button>
                   </div>
@@ -1592,7 +1611,7 @@ export function BurnSheetModal({
                   disabled={calibration.temporary || !printQueue.canAdd || !isoPlan || emptyDvd}
                   title={printQueue.addHint}
                   onClick={() => {
-                    if (printQueue.add(effectiveSpeed, profile)) onClose();
+                    if (calibration.choice && printQueue.add({ speed: effectiveSpeed, calibration: calibration.choice })) onClose();
                   }}
                 >
                   Add to Queue
@@ -1600,7 +1619,7 @@ export function BurnSheetModal({
                 <button
                   type="button"
                   className="btn btn-primary btn-pill-cta"
-                  onClick={() => onStartBurn(effectiveSpeed, profile)}
+                  onClick={() => onStartBurn(effectiveSpeed, profile, effectiveImage)}
                   disabled={!isTauri || !isoPlan || !readiness.canStart || !!invalidWriter || !!storageProblem || emptyDvd || (emptyArtwork && !isVirtual)}
                 >
                   {isVirtual ? <IconPlayCircle size={14} /> : <IconDisc size={14} />}

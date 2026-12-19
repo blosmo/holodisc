@@ -31,6 +31,32 @@ test("project and drive-test paths accept the same manual radii", () => {
     expect(isBdPreset(bad)).toBe(false);
 });
 
+test("the report distinguishes nominal rates, host throughput and sampled verification", () => {
+  const progress = { stage: "completed", speedMbS: 2.25, requestedKbs: 2770,
+    evidence: { requiredSamples: 3, verifiedSamples: 3, cacheFlushed: true, finalDiscStatus: 2 }, bytesWritten: 65536 } as BurnProgress;
+  const text = burnReport("dvdr", "windows", undefined, null, "x2", progress);
+  expect(text).toContain("Drive rates unavailable");
+  expect(text).toContain("2.25 MiB/s");
+  expect(shareableBurnDetails(text)).toBe(text);
+  expect(text).toContain(import.meta.env.MODE === "nightly" ? "HoloDisc 2.2.8-nightly" : "HoloDisc 2.2.7");
+  expect(text).toContain("Verified sectors: 3/3");
+  expect(text).toContain("Visibility must be checked separately");
+});
+
+test("data transfer, closure and readback are distinct observations", () => {
+  const full = { stage: "failed", failedAt: "finalizing", message: "READ(10) LBA 80 failed",
+    bytesWritten: 65536, totalBytes: 65536, evidence: { cacheFlushed: true, finalDiscStatus: 2,
+      verifiedSamples: 1, requiredSamples: 3 } } as BurnProgress;
+  const report = (p: BurnProgress) => burnReport("bdr", "linux", undefined, null, "x2", p);
+  expect(report(full)).toContain("Verified sectors: 1/3");
+  expect(report(full)).toContain("Disc closure: confirmed");
+  expect(report(full)).toContain("Error: READ(10)");
+  expect(report({ ...full, evidence: { ...full.evidence!, finalDiscStatus: 1 } }))
+    .toContain("Disc closure: unconfirmed");
+  expect(report({ ...full, stage: "completed", evidence: { ...full.evidence!, requiredSamples: 0, verifiedSamples: 0 } }))
+    .toContain("No readback requested");
+});
+
 test("the web draft keeps sanitized diagnostics in the fragment and only the symptom in the query", () => {
   const probe = { product: "WH14NS40", revision: "1.03", profileName: "BD-R SRM", vendor: "LG",
     mediaId: "CMCMAG BA5", bdPolarity: "htl", maxWriteSpeedKbs: 26970, capacityBlocks: 12219392 } as DiscProbe;

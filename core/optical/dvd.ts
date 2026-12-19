@@ -86,26 +86,13 @@ export function invertDvdSectorScramblerInto(
   }
 }
 
-export interface DvdCarrierRung {
-  name: string;
-  byte: number;
-  dominantRunT: number;
-  approxPeriodUm: number;
-  role: "dark" | "mid" | "bright";
-}
+// Legacy artwork bytes. EFMPlus is stateful, so these do not imply fixed run lengths.
+export const DVD_CARRIER_LADDER = [0x00, 0x01, 0x11, 0x33, 0x55, 0xaa] as const;
 
-/**
- * EFMPlus (8-to-16) carrier bytes ordered from long-run dark contrast (9T-11T)
- * to high-frequency bright tangential diffraction (3T-4T).
- */
-export const DVD_CARRIER_LADDER: readonly DvdCarrierRung[] = [
-  { name: "Dark 10T", byte: 0x00, dominantRunT: 10, approxPeriodUm: 2.667, role: "dark" },
-  { name: "Low 8T", byte: 0x01, dominantRunT: 8, approxPeriodUm: 2.133, role: "mid" },
-  { name: "Mid 6T", byte: 0x11, dominantRunT: 6, approxPeriodUm: 1.6, role: "mid" },
-  { name: "Mid 5T", byte: 0x33, dominantRunT: 5, approxPeriodUm: 1.333, role: "mid" },
-  { name: "Bright 4T", byte: 0x55, dominantRunT: 4, approxPeriodUm: 1.067, role: "bright" },
-  { name: "Peak 3T", byte: 0xaa, dominantRunT: 3, approxPeriodUm: 0.8, role: "bright" },
-];
+// ECMA-267 Annex G. All four main states give two or five transitions,
+// respectively. Neither byte is in the substitution table. Visibility is media dependent.
+export const DVD_LOW_DENSITY = 0x92;
+export const DVD_HIGH_DENSITY = 0xa5;
 
 export const DVD_DARK_FILLER_BYTE = 0x00;
 export const DVD_CHUNK_BYTES = 128;
@@ -119,7 +106,7 @@ export function quantizeDvdBrightness(value: number): number {
 export function dvdCarrierByte(brightness: number): number {
   if (!(brightness >= 0.05)) return DVD_DARK_FILLER_BYTE;
   const last = DVD_CARRIER_LADDER.length - 1;
-  return DVD_CARRIER_LADDER[Math.min(last, Math.max(1, Math.round(brightness * last)))].byte;
+  return DVD_CARRIER_LADDER[Math.min(last, Math.max(1, Math.round(brightness * last)))];
 }
 
 /** Evaluate sixteen chunk centers with a single spiral inversion per sector.
@@ -129,11 +116,12 @@ export function dvdCarrierByte(brightness: number): number {
 export function fillDvdArtworkSector(
   target: Uint8Array, lba: number, lo: number, hi: number, shearRad: number,
   field: { radialBins: number; angularBins: number; field: Float32Array },
+  geometry = DVD_GEOMETRY, contrast = false,
 ): void {
-  const { radiusMm: r, thetaRad } = DVD_GEOMETRY.locateSector(lba);
-  const b = DVD_GEOMETRY.b;
+  const { radiusMm: r, thetaRad } = geometry.locateSector(lba);
+  const b = geometry.b;
   const speed2 = r * r + b * b;
-  const angleStep = DVD_GEOMETRY.sectorLengthMm / (DVD_BYTES_PER_SECTOR / DVD_CHUNK_BYTES) / Math.sqrt(speed2);
+  const angleStep = geometry.sectorLengthMm / (DVD_BYTES_PER_SECTOR / DVD_CHUNK_BYTES) / Math.sqrt(speed2);
   const curvature = 0.5 * b * r / speed2;
   const span = Math.max(hi - lo, 1e-9);
   const twoPi = 2 * Math.PI;
@@ -141,7 +129,7 @@ export function fillDvdArtworkSector(
     const step = (offset / DVD_CHUNK_BYTES + 0.5) * angleStep;
     const advance = step * (1 - curvature * step);
     const frac = (r - lo + b * advance) / span;
-    let byte = DVD_DARK_FILLER_BYTE;
+    let brightness = 0;
     if (frac >= 0 && frac <= 1) {
       const theta = (thetaRad + advance + shearRad * frac) % twoPi;
       const row = Math.min(field.radialBins - 1, Math.floor(frac * field.radialBins));
@@ -149,9 +137,15 @@ export function fillDvdArtworkSector(
         Math.floor((theta < 0 ? theta + twoPi : theta) / twoPi * field.angularBins));
       const value = field.field[row * field.angularBins + col];
       // The desktop bridge transmits brightness at eight-bit precision.
-      byte = dvdCarrierByte(quantizeDvdBrightness(value) / 255);
+      brightness = quantizeDvdBrightness(value) / 255;
     }
-    target.fill(byte, offset, offset + DVD_CHUNK_BYTES);
+    if (contrast) {
+      const split = offset + Math.round(brightness * DVD_CHUNK_BYTES);
+      target.fill(DVD_HIGH_DENSITY, offset, split);
+      target.fill(DVD_LOW_DENSITY, split, offset + DVD_CHUNK_BYTES);
+    } else {
+      target.fill(dvdCarrierByte(brightness), offset, offset + DVD_CHUNK_BYTES);
+    }
   }
 }
 
@@ -239,3 +233,18 @@ export class DvdTrackGeometry {
 }
 
 export const DVD_GEOMETRY = new DvdTrackGeometry();
+
+export interface DvdCalibration {
+  innerRadiusMm: number;
+  trackPitchUm: number;
+}
+
+export function dvdGeometry(settings?: DvdCalibration): DvdTrackGeometry {
+  if (settings === undefined) return DVD_GEOMETRY;
+  const { innerRadiusMm, trackPitchUm } = settings;
+  if (!Number.isFinite(innerRadiusMm) || innerRadiusMm < 23.9 || innerRadiusMm > 24.1 ||
+      !Number.isFinite(trackPitchUm) || trackPitchUm < 0.73 || trackPitchUm > 0.75) {
+    throw new Error("DVD radius must be 23.9–24.1 mm and pitch must be 0.73–0.75 µm.");
+  }
+  return new DvdTrackGeometry({ innerRadiusMm, trackPitchUm });
+}

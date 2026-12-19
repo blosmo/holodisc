@@ -74,6 +74,12 @@ export interface DiscProbe {
 export type BurnSpeed = "x2" | "x4" | "x6" | "x8" | "max";
 
 export interface BurnProgress {
+  evidence?: {
+    cacheFlushed: boolean;
+    finalDiscStatus: number | null;
+    requiredSamples: number;
+    verifiedSamples: number;
+  };
   historyId?: string | null;
   /** In-memory receipt if local storage was full when the drive finished. */
   unsavedReport?: string;
@@ -565,6 +571,8 @@ export interface HologramStreamSpec {
   rCov1Mm: number;
   usesDirectPhysicalRadius?: boolean;
   cdCalibration?: import("@holodisc/optical/cd").CdCalibration;
+  dvdCalibration?: import("@holodisc/optical/dvd").DvdCalibration;
+  dvdContrast?: boolean;
   carrierBytes: number[];
   fillerBytes: number[];
   fieldU8: number[];

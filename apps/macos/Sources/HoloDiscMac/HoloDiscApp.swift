@@ -7,6 +7,8 @@ import HoloDiscCore
 import SwiftUI
 
 #if HOLODISC_NIGHTLY
+let nightlyVersionLabel = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.8") + "-nightly"
+
 struct NightlyBadge: View {
     var body: some View {
         Label("Nightly", systemImage: "moon.stars.fill")
@@ -43,6 +45,16 @@ public struct HoloDiscApp: App {
         .defaultSize(width: 1460, height: 900)
         .windowToolbarStyle(.unified)
         .commands {
+            #if HOLODISC_NIGHTLY
+            CommandGroup(replacing: .appInfo) {
+                Button("About HoloDisc Nightly") {
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationVersion: nightlyVersionLabel,
+                        .version: ""
+                    ])
+                }
+            }
+            #endif
             CommandGroup(after: .appInfo) {
                 if AppUpdater.shared.enabled {
                     Button("Check for Updates…") { AppUpdater.shared.check(model: model, menu: true) }

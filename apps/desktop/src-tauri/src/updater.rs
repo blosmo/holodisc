@@ -17,6 +17,9 @@ use tokio::io::{AsyncWriteExt, BufWriter};
 
 const LATEST: &str = "https://api.github.com/repos/blosmo/holodisc/releases/latest";
 const MAX_METADATA: usize = 1024 * 1024;
+#[cfg(feature = "nightly")]
+const VERSION: &str = "2.2.8-nightly";
+#[cfg(not(feature = "nightly"))]
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Serialize)]

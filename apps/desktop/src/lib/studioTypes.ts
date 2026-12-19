@@ -302,6 +302,8 @@ export interface StudioDocument {
   title: string;
   format: DiscFormat;
   mediaPreset: MediaPreset;
+  dvdCalibration?: import("@holodisc/optical/dvd").DvdCalibration;
+  dvdContrast?: boolean;
   renderStyle: RenderStyle;
   stereoViewPreset: StereoViewPreset;
   stereoProjection?: StereoProjectionMode;

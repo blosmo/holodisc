@@ -271,7 +271,7 @@ impl Drop for LinuxSgIoTransport {
 }
 
 impl MmcTransport for LinuxSgIoTransport {
-    fn verify_bdr_after_close(&self) -> bool { true }
+    fn verify_after_close(&self) -> bool { true }
 
     fn execute(
         &mut self,

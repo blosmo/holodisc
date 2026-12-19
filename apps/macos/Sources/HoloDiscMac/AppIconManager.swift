@@ -6,6 +6,9 @@ import SwiftUI
 /// Real-BD-R photorealistic app icons bundled with HoloDisc.
 /// `catScan` (04) is the default bundle icon; users can switch live in Settings (⌘,).
 enum HoloDiscAppIcon: String, CaseIterable, Identifiable, Codable, Sendable {
+    #if HOLODISC_NIGHTLY
+    case nightly
+    #endif
     case catScan = "cat-scan"
     case sculptedCharms = "sculpted-charms"
     case cosmicSaturn = "cosmic-saturn"
@@ -15,6 +18,9 @@ enum HoloDiscAppIcon: String, CaseIterable, Identifiable, Codable, Sendable {
 
     var label: String {
         switch self {
+        #if HOLODISC_NIGHTLY
+        case .nightly: "HoloDisc Nightly"
+        #endif
         case .catScan: "Obsidian Cat"
         case .sculptedCharms: "Rose Charms"
         case .cosmicSaturn: "Cobalt Saturn"
@@ -63,7 +69,11 @@ final class AppIconManager {
            let saved = HoloDiscAppIcon(rawValue: raw) {
             selected = saved
         } else {
+            #if HOLODISC_NIGHTLY
+            selected = .nightly
+            #else
             selected = .catScan
+            #endif
         }
     }
 
@@ -76,6 +86,12 @@ final class AppIconManager {
     }
 
     func applyCurrentIcon() {
+        #if HOLODISC_NIGHTLY
+        if selected == .nightly, Bundle.main.bundleURL.pathExtension == "app" {
+            NSApp.applicationIconImage = nil
+            return
+        }
+        #endif
         // When the default Icon Composer icon is active and bundled in a real .app with Assets.car,
         // nil lets macOS render the native Liquid Glass Icon Composer asset at exact system scale.
         if selected == .catScan,

@@ -291,8 +291,13 @@ struct ConnectionsSettingsView: View {
 
     @ViewBuilder
     private var aboutSection: some View {
+        #if HOLODISC_NIGHTLY
+        let versionLabel = "v\(nightlyVersionLabel)"
+        #else
         let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.7"
         let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "7"
+        let versionLabel = "v\(shortVersion) (\(buildNumber))"
+        #endif
         Section {
             HStack(alignment: .center, spacing: 14) {
                 if let icon = AppIconManager.shared.previewImage(for: AppIconManager.shared.selected, pointSize: 56) {
@@ -314,7 +319,7 @@ struct ConnectionsSettingsView: View {
                         Text("HoloDisc")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
-                        Text("v\(shortVersion) (\(buildNumber))")
+                        Text(versionLabel)
                             .font(Theme.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }

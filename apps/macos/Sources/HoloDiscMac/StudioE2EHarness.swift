@@ -299,6 +299,20 @@ enum StudioE2EHarness {
         try assertTrue(focused.zOffsetMm != moved.zOffsetMm && model.project.layers.first == focused, "Focus failed")
         model.undo()
         try assertTrue(model.project.layers.first == moved, "Focus undo failed")
+
+        let design = model.project
+        var temporary = PrintSettings()
+        temporary.span = design.discSpan == .full ? .quickRing : .full
+        temporary.smartTrim = !design.trimUnusedOuterMargin
+        let draft = temporary.applying(to: design)
+        try assertTrue(model.project == design && model.canRedo, "Print preview changed the document or history")
+        model.applyPrintSettings(temporary)
+        try assertTrue(model.project == draft, "Print settings were not applied")
+        model.undo()
+        try assertTrue(model.project == design, "Print settings did not undo as one edit")
+        model.redo()
+        try assertTrue(model.project == draft, "Print settings did not redo as one edit")
+        model.undo()
         let saved = support.appending(path: "Drag-\(UUID().uuidString).holodisc")
         try ProjectStore.save(model.project, to: saved)
         let movedCanvas = try await checkVisibleGeometry(model)

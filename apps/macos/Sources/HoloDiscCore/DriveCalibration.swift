@@ -87,7 +87,7 @@ public struct DriveCalibration: Codable, Equatable, Sendable {
 
     // A drive reports a media ID, not a stamper. Neither a different batch
     // nor a generic saved profile may override manually measured geometry.
-    private func matchesStock(_ stock: BluRayMediaPreset) -> Bool {
+    func matchesStock(_ stock: BluRayMediaPreset) -> Bool {
         if preset == stock { return true }
         return !preset.isCustom && !stock.isCustom &&
             preset != .verbatIMeBX6A031 && stock != .verbatIMeBX6A031

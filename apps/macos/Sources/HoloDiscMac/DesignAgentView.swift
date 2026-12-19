@@ -1211,7 +1211,7 @@ private struct ReviewCouncilPopover: View {
                 .disabled(subs.refreshing)
                 .accessibilityLabel("Refresh agent status")
             }
-            if let report = model.field.parallax {
+            if model.reviewPrintProject == nil, let report = model.field.parallax {
                 Button("Full parallax preview") { showFullParallax = true }
                     .sheet(isPresented: $showFullParallax) { FullParallaxPreview(project: model.project) }
                 Text(report.summary)
@@ -1287,7 +1287,7 @@ private struct ReviewCouncilPopover: View {
                     .buttonStyle(.borderedProminent)
                     .tint(Theme.accent)
                     .controlSize(.large)
-                    .disabled(count == 0 || model.project.layers.isEmpty)
+                    .disabled(count == 0 || (model.reviewPrintProject ?? model.project).layers.isEmpty)
                 }
             }
         }

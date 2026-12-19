@@ -1,4 +1,5 @@
 {
+  "version": "2.2.8-nightly",
   "productName": "HoloDisc Nightly",
   "identifier": "org.holodisc.studio.nightly",
   "build": {
@@ -25,6 +26,13 @@
   },
   "bundle": {
     "active": false,
-    "fileAssociations": []
+    "fileAssociations": [],
+    "icon": [
+      "icons/nightly/icon.ico",
+      "icons/nightly/icon.png",
+      "icons/nightly/128x128@2x.png",
+      "icons/nightly/128x128.png",
+      "icons/nightly/32x32.png"
+    ]
   }
 }

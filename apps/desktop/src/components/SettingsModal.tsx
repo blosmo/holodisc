@@ -1,3 +1,4 @@
+import { appVersion } from "../lib/appVersion";
 import { BurnHistory } from "./BurnHistory";
 import { compatibilityUrl, discAdvice } from "../lib/burnReport";
 import { useEffect, useState } from "react";
@@ -1364,7 +1365,7 @@ export function SettingsModal({
                     <div className="brand-mark-hole" />
                   </div>
                   <div className="about-meta">
-                    <strong>HoloDisc v{updates.controller.installation?.version ?? "2.2.7"}</strong>
+                    <strong>HoloDisc v{updates.controller.installation?.version ?? appVersion}</strong>
                     <span>Made by Cosmo Scharf · Apache-2.0 Open Source · Local-First</span>
                     {hostPlatform && (
                       <span>

@@ -150,9 +150,42 @@ pub enum BurnStage {
     Failed,
 }
 
+/// Facts acknowledged by the drive. These say nothing about optical visibility.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordingEvidence {
+    pub cache_flushed: bool,
+    pub final_disc_status: Option<u8>,
+    pub required_samples: u8,
+    pub verified_samples: u8,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RecordingVerdict {
+    Incomplete,
+    ClosedWithoutReadback,
+    SamplesMatched,
+}
+
+impl RecordingEvidence {
+    fn verdict(self, written: u64, total: u64) -> RecordingVerdict {
+        if total == 0 || written != total || !self.cache_flushed
+            || self.final_disc_status != Some(2) || self.verified_samples != self.required_samples
+        {
+            RecordingVerdict::Incomplete
+        } else if self.required_samples == 0 {
+            RecordingVerdict::ClosedWithoutReadback
+        } else {
+            RecordingVerdict::SamplesMatched
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BurnProgress {
+    #[serde(default)]
+    pub evidence: RecordingEvidence,
     pub stage: BurnStage,
     /// True only when the drive acknowledged ejection after a successful burn.
     #[serde(default)]
@@ -399,8 +432,7 @@ impl<'a> BurnSession<'a> {
         force_media: bool,
     ) -> Result<bool, String> {
         // READ(10) uses the same address and block count as WRITE(10).
-        let mut cdb = write10(lba, 1);
-        cdb[0] = 0x28;
+        let mut cdb = crate::mmc::read_sector(lba);
         if force_media {
             cdb[1] = 0x08; // Force Unit Access
         }
@@ -839,7 +871,9 @@ impl<'a> BurnSession<'a> {
 
         let requested = std::cell::Cell::new(None);
         let ejected = std::cell::Cell::new(false);
+        let evidence = std::cell::Cell::new(RecordingEvidence::default());
         let rates = std::cell::Cell::<Option<(u32, u32)>>::new(None);
+        let write_duration = std::cell::Cell::new(None);
         let writing_since = std::cell::Cell::<Option<Instant>>::new(None);
         let emit = |stage: BurnStage,
                     clusters_written: u64,
@@ -849,7 +883,8 @@ impl<'a> BurnSession<'a> {
                     cb: &mut F| {
             let elapsed = started.elapsed().as_secs_f64();
             let bytes_written = clusters_written * (PAYLOAD_BYTES_PER_CLUSTER as u64);
-            let write_secs = writing_since.get().map_or(0.0, |t| t.elapsed().as_secs_f64());
+            let write_secs = write_duration.get().unwrap_or_else(||
+                writing_since.get().map_or(0.0, |t| t.elapsed().as_secs_f64()));
             let speed_mb_s = if write_secs > 0.05 {
                 (bytes_written as f64) / 1_048_576.0 / write_secs
             } else {
@@ -857,6 +892,7 @@ impl<'a> BurnSession<'a> {
             };
             let radius_mm = estimate_radius_mm(clusters_written, format);
             let p = BurnProgress {
+                evidence: evidence.get(),
                 stage,
                 ejected: ejected.get(),
                 preparation_percent: None,
@@ -1000,8 +1036,8 @@ impl<'a> BurnSession<'a> {
 
         // A fixed high speed is an explicit choice, never inferred from Max.
         // Check the fresh probe before speed configuration and OPC.
-        let verify = format == DiscFormat::Bdr && self.transport.verify_bdr_after_close();
-        let require_rate = verify && matches!(speed, BurnSpeed::X4 | BurnSpeed::X6 | BurnSpeed::X8);
+        let verify = self.transport.verify_after_close();
+        let require_rate = format == DiscFormat::Bdr && verify && matches!(speed, BurnSpeed::X4 | BurnSpeed::X6 | BurnSpeed::X8);
         if require_rate && !probe.advertised_bd_speeds.contains(&speed) {
             return Err("The drive does not advertise this speed for the loaded disc. Choose another speed.".into());
         }
@@ -1085,7 +1121,7 @@ impl<'a> BurnSession<'a> {
 
         requested.set(Some(write_kbs));
         // The nominal write profile is mandatory for physical high-speed BD-R sessions.
-        if format == DiscFormat::Bdr {
+        if verify || format == DiscFormat::Bdr {
             let mut data = [0u8; 8 + 64 * 16];
             if let Ok(n) = self.exec_read(
                 "GET PERFORMANCE",
@@ -1118,6 +1154,9 @@ impl<'a> BurnSession<'a> {
         let mut used_write10_fallback = !use_write12;
         let mut clusters_written: u64 = 0;
         let samples = [0, total_sectors / 2, total_sectors - 1];
+        if verify {
+            evidence.set(RecordingEvidence { required_samples: samples.len() as u8, ..evidence.get() });
+        }
         let mut expected = [[0u8; BYTES_PER_SECTOR]; 3];
 
         writing_since.set(Some(Instant::now()));
@@ -1226,6 +1265,7 @@ impl<'a> BurnSession<'a> {
             }
         }
 
+        write_duration.set(writing_since.get().map(|t| t.elapsed().as_secs_f64()));
         if clusters_written < total_clusters {
             // Flush only the batches the drive actually accepted. Do not close
             // or eject a partial recording, even if flushing fails.
@@ -1236,7 +1276,10 @@ impl<'a> BurnSession<'a> {
                     "SYNCHRONIZE CACHE", &synchronize_cache(false),
                     TransferDirection::None, None, 120_000, 120,
                 ) {
-                    Ok(()) => "Burn cancelled; drive cache flushed.".to_string(),
+                    Ok(()) => {
+                        evidence.set(RecordingEvidence { cache_flushed: true, ..evidence.get() });
+                        "Burn cancelled; drive cache flushed.".to_string()
+                    }
                     Err(failure) => format!(
                         "Burn cancelled, but the drive cache flush did not complete ({}).",
                         failure.message
@@ -1264,6 +1307,8 @@ impl<'a> BurnSession<'a> {
             180_000,
             300,
         )?;
+
+        evidence.set(RecordingEvidence { cache_flushed: true, ..evidence.get() });
 
         // Finalize per disc profile (CD-R TAO vs DVD-R / DVD+R vs BD-R SRM). An ILLEGAL REQUEST
         // on CLOSE TRACK or on DVD+R FINALIZE (track/disc already closed) is kept for the final
@@ -1366,6 +1411,13 @@ impl<'a> BurnSession<'a> {
                 format!("Could not confirm the disc was finalized ({e})."), &close_history,
             ))?;
         let di = parse_disc_information(&final_di[..got]);
+        evidence.set(RecordingEvidence { final_disc_status: Some(di.disc_status), ..evidence.get() });
+        // Keep the last confirmed facts available even if a subsequent READ fails.
+        let publish_status = |cb: &mut F| {
+            emit(BurnStage::Finalizing, clusters_written, used_write10_fallback, format,
+                "Checking disc status...", cb);
+        };
+        publish_status(&mut on_progress);
         if di.disc_status != 2 {
             let message = format!(
                 "Disc finalization incomplete (disc_status={}; expected 2 = Complete).",
@@ -1377,26 +1429,33 @@ impl<'a> BurnSession<'a> {
         let mut rechecked = false;
         if verify {
             for (lba, sector) in samples.into_iter().zip(expected) {
-                if self.sector_matches(lba, &sector, false)? {
-                    continue;
-                }
-
-                // A stale drive cache can look like corruption. Require two complete
-                // media reads (MMC READ(10) FUA) before accepting a disputed sector.
-                // Never fall back to cached reads or retry a write on finalized media.
-                let failure = format!(
-                    "The disc was finalized but failed verification at sector {lba}. The drive will stay closed. Do not write to this disc again."
-                );
-                for _ in 0..2 {
-                    thread::sleep(self.poll_interval);
-                    if !self.sector_matches(lba, &sector, true)
-                        .map_err(|error| format!("{failure} {error}"))?
-                    {
-                        return Err(failure);
+                if !self.sector_matches(lba, &sector, false)
+                    .map_err(|error| format!("Disc finalized. Readback incomplete. {error}"))?
+                {
+                    // A stale drive cache can look like corruption. Require two complete
+                    // media reads (MMC READ(10) FUA) before accepting a disputed sector.
+                    // Never fall back to cached reads or retry a write on finalized media.
+                    let failure = format!(
+                        "The disc was finalized but failed verification at sector {lba}. The drive will stay closed. Do not write to this disc again."
+                    );
+                    for _ in 0..2 {
+                        thread::sleep(self.poll_interval);
+                        if !self.sector_matches(lba, &sector, true)
+                            .map_err(|error| format!("{failure} {error}"))?
+                        {
+                            return Err(failure);
+                        }
                     }
+                    rechecked = true;
                 }
-                rechecked = true;
+                let mut facts = evidence.get();
+                facts.verified_samples += 1;
+                evidence.set(facts);
+                publish_status(&mut on_progress);
             }
+        }
+        if evidence.get().verdict(clusters_written, total_clusters) == RecordingVerdict::Incomplete {
+            return Err("Disc finalization incomplete.".into());
         }
         let mut completion_message = if rechecked {
             "The disc verified after two matching rechecks."
@@ -1471,7 +1530,7 @@ mod tests {
     fn fast_bdr_needs_an_advertised_speed_and_matching_nominal_end_before_writing() {
         struct Drive(VirtualBurnerTransport, Option<u32>);
         impl MmcTransport for Drive {
-            fn verify_bdr_after_close(&self) -> bool { true }
+            fn verify_after_close(&self) -> bool { true }
 
             fn execute(&mut self, cdb: &[u8], dir: TransferDirection,
                        buf: Option<&mut [u8]>, ms: u32) -> ScsiResult {
@@ -1511,9 +1570,9 @@ mod tests {
     }
 
     #[test]
-    fn bdr_readback_checks_first_middle_and_last_before_eject() {
+    fn readback_checks_first_middle_and_last_before_eject() {
         #[derive(Clone, Copy, PartialEq, Eq)]
-        enum Fault { Persistent, Stale, Unstable, Short, Unsupported, NoData }
+        enum Fault { Truncated, Persistent, Stale, Unstable, Short, Unsupported, NoData }
         struct Drive {
             fault: Fault,
             inner: VirtualBurnerTransport,
@@ -1521,7 +1580,7 @@ mod tests {
             corrupt: Option<u32>,
         }
         impl MmcTransport for Drive {
-            fn verify_bdr_after_close(&self) -> bool {
+            fn verify_after_close(&self) -> bool {
                 true
             }
             fn execute(
@@ -1532,6 +1591,7 @@ mod tests {
                 ms: u32,
             ) -> ScsiResult {
                 if cdb == crate::mmc::nominal_write_performance() {
+                    if self.fault == Fault::Truncated { return ScsiResult::success(0); }
                     let data = buf.unwrap();
                     data[..4].copy_from_slice(&20u32.to_be_bytes());
                     data[4] = 2;
@@ -1548,6 +1608,7 @@ mod tests {
                 assert_eq!(cdb[1], if attempt == 0 { 0 } else { 0x08 });
                 assert_eq!(&cdb[7..9], &[0, 1]);
                 self.reads.push(lba);
+                if self.fault == Fault::Truncated { return ScsiResult::success(1); }
                 let data = buf.unwrap();
                 if self.corrupt == Some(lba) && self.fault == Fault::NoData {
                     return ScsiResult::success(data.len());
@@ -1565,56 +1626,79 @@ mod tests {
             }
         }
         use Fault::*;
-        for (corrupt, fault) in [
-            (None, Persistent), (Some(0), NoData), (Some(80), Stale), (Some(80), Unstable),
-            (Some(80), Short), (Some(80), Unsupported), (Some(0), Persistent),
-            (Some(80), Persistent), (Some(159), Persistent),
+        for (profile, format) in [
+            (PROFILE_BD_R_SRM, DiscFormat::Bdr),
+            (crate::mmc::PROFILE_CD_R, DiscFormat::Cdr700),
+            (crate::mmc::PROFILE_DVD_R_SEQ, DiscFormat::Dvdr),
+            (crate::mmc::PROFILE_DVD_PLUS_R, DiscFormat::Dvdr),
         ] {
-            let mut drive = Drive {
-                inner: VirtualBurnerTransport::new(PROFILE_BD_R_SRM),
-                reads: vec![],
-                corrupt, fault,
-            };
-            drive.inner.max_write_speed_kbs = 17_980;
-            let mut image = vec![0; 5 * PAYLOAD_BYTES_PER_CLUSTER];
-            for (i, sector) in image.chunks_mut(BYTES_PER_SECTOR).enumerate() {
-                sector.fill(i as u8);
-            }
-            let size = image.len() as u64;
-            let result = BurnSession::new(&mut drive)
-                .with_poll_interval(Duration::ZERO)
-                .burn_iso_reader(
-                    &mut Cursor::new(image),
-                    size,
-                    BurnSpeed::X4,
-                    true,
-                    None,
-                    |p| {
-                        if p.stage == BurnStage::Writing {
-                            assert_eq!(p.requested_kbs, Some(17980));
-                            assert_eq!(p.drive_start_kbs, Some(8992));
-                            assert_eq!(p.drive_end_kbs, Some(17980));
-                        }
-                    },
-                );
-            assert_eq!(drive.inner.bytes_written, size);
-            assert_eq!(drive.inner.ejected, corrupt.is_none() || fault == Stale);
-            if fault == Stale {
-                let complete = result.unwrap();
-                assert_eq!(complete.stage, BurnStage::Completed);
-                assert!(complete.message.contains("rechecks"));
-                assert_eq!(drive.reads, [0, 80, 80, 80, 159]);
-                continue;
-            }
-            if let Some(bad) = corrupt {
-                let error = result.unwrap_err();
-                assert!(error.contains(&format!("sector {bad}")), "{error}");
-                assert_eq!(drive.reads.last(), Some(&bad));
-                assert_eq!(drive.reads.iter().filter(|&&lba| lba == bad).count(),
-                           if fault == Unstable { 3 } else { 2 });
-            } else {
-                assert_eq!(result.unwrap().stage, BurnStage::Completed);
-                assert_eq!(drive.reads, [0, 80, 159]);
+            for (corrupt, fault) in [
+                (None, Truncated), (None, Persistent), (Some(0), NoData), (Some(80), Stale), (Some(80), Unstable),
+                (Some(80), Short), (Some(80), Unsupported), (Some(0), Persistent),
+                (Some(80), Persistent), (Some(159), Persistent),
+            ] {
+                if fault == Truncated && format == DiscFormat::Bdr { continue; }
+                let mut drive = Drive {
+                    inner: VirtualBurnerTransport::new(profile),
+                    reads: vec![],
+                    corrupt, fault,
+                };
+                drive.inner.max_write_speed_kbs = 17_980;
+                let mut image = vec![0; 5 * PAYLOAD_BYTES_PER_CLUSTER];
+                for (i, sector) in image.chunks_mut(BYTES_PER_SECTOR).enumerate() {
+                    sector.fill(i as u8);
+                }
+                let size = image.len() as u64;
+                let mut last = RecordingEvidence::default();
+                let result = BurnSession::new(&mut drive)
+                    .with_expected_format(format)
+                    .with_poll_interval(Duration::ZERO)
+                    .burn_iso_reader(
+                        &mut Cursor::new(image),
+                        size,
+                        BurnSpeed::X4,
+                        true,
+                        None,
+                        |p| {
+                            last = p.evidence;
+                            if p.stage == BurnStage::Writing {
+                                assert_eq!(p.requested_kbs, Some(BurnSpeed::X4.kilobytes_per_second(format)));
+                                assert_eq!(p.drive_start_kbs, (fault != Truncated).then_some(8992));
+                                assert_eq!(p.drive_end_kbs, (fault != Truncated).then_some(17980));
+                            }
+                        },
+                    );
+                assert_eq!(drive.inner.bytes_written, size);
+                assert!(last.cache_flushed);
+                assert_eq!(last.final_disc_status, Some(2));
+                assert_eq!(last.required_samples, 3);
+                let verified = (corrupt.is_none() && fault != Truncated) || fault == Stale;
+                assert_eq!(drive.inner.ejected, verified);
+                assert_eq!(last.verdict(4, 5), RecordingVerdict::Incomplete);
+                assert_eq!(last.verdict(5, 5), if verified { RecordingVerdict::SamplesMatched } else { RecordingVerdict::Incomplete });
+                if fault == Truncated {
+                    assert!(result.unwrap_err().contains("READ(10) LBA 0 returned a truncated response"));
+                    assert_eq!(drive.reads, [0]);
+                    continue;
+                }
+                if fault == Stale {
+                    let complete = result.unwrap();
+                    assert_eq!(complete.stage, BurnStage::Completed);
+                    assert!(complete.message.contains("rechecks"));
+                    assert_eq!(drive.reads, [0, 80, 80, 80, 159]);
+                    continue;
+                }
+                if let Some(bad) = corrupt {
+                    assert_eq!(last.verified_samples as usize, [0, 80, 159].iter().position(|&x| x == bad).unwrap());
+                    let error = result.unwrap_err();
+                    assert!(error.contains(&format!("sector {bad}")), "{error}");
+                    assert_eq!(drive.reads.last(), Some(&bad));
+                    assert_eq!(drive.reads.iter().filter(|&&lba| lba == bad).count(),
+                               if fault == Unstable { 3 } else { 2 });
+                } else {
+                    assert_eq!(result.unwrap().stage, BurnStage::Completed);
+                    assert_eq!(drive.reads, [0, 80, 159]);
+                }
             }
         }
     }
@@ -1975,6 +2059,7 @@ mod tests {
             ]
         );
         assert_eq!(final_p.clusters_written, 64);
+        assert_eq!(final_p.evidence.verdict(64, 64), RecordingVerdict::ClosedWithoutReadback);
         assert!(!final_p.ejected);
         assert!(!final_p.used_write10_fallback);
         assert!(transport.finalized);
