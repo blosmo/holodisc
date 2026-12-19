@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { mediaFromBytes } from "@holodisc/optical/isoWriter";
-import { buildNativeStreamSpec, composeBurnField, imageForSubmission, planSpokesImage, planStudioImage } from "./studioBurn";
+import { applyPrintOverrides, printClusters, buildNativeStreamSpec, composeBurnField, imageForSubmission, planSpokesImage, planStudioImage } from "./studioBurn";
 import { documentHistory, newHistory } from "./documentHistory";
 import { createCalibrationDocument } from "./opticalParity";
 import { composeStudioField, composeStudioFramePreviewField, createDocumentFromTemplate, createShapeLayer } from "./studioEngine";
@@ -214,4 +214,29 @@ test("preflight rejects a dark static field for each medium but distinguishes in
     assert.equal(filesOnly.emptyArtwork, false);
     assert.equal(filesOnly.hasArtwork, false);
   }
+});
+
+test("DVD spokes and native stream retain only the selected DVD settings", async () => {
+  const dvdCalibration = { innerRadiusMm: 24.053927, trackPitchUm: 0.74240473 };
+  const image = planSpokesImage({ format: "dvdr", mediaPreset: "dvdR47", spiralShearTrimDeg: 0, dvdCalibration, dvdContrast: true });
+  const spec = await buildNativeStreamSpec(image);
+  assert.deepEqual(spec.dvdCalibration, dvdCalibration);
+  assert.equal(spec.rCov0Mm, dvdCalibration.innerRadiusMm);
+  assert.equal(spec.dvdContrast, true);
+});
+
+test("temporary print settings leave history intact and explicit apply creates one undoable edit", () => {
+  const doc = createDocumentFromTemplate("starter");
+  const initial = newHistory(doc);
+  const overrides = { span: "quickRing", format: "dvdr", mediaPreset: "dvdR47",
+    smartTrimOuterBlank: true, spiralShearTrimDeg: -11 } as const;
+  const draft = applyPrintOverrides(doc, overrides);
+  assert.equal(printClusters(draft, composeBurnField(draft)), 9000);
+  assert.equal(initial.doc.format, "bdr");
+  assert.equal(initial.undoStack.length, 0);
+  assert.equal(applyPrintOverrides(doc, {}), doc);
+  const applied = documentHistory(initial, { type: "edit", edit: prev => applyPrintOverrides(prev, overrides) });
+  assert.deepEqual(applied.doc, draft);
+  assert.equal(applied.undoStack.length, 1);
+  assert.equal(documentHistory(applied, { type: "undo" }).doc, doc);
 });

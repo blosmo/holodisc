@@ -297,6 +297,7 @@ async fn burn_hologram_stream(
             let mut notify = |done: u64, cancelled: bool| {
                 let percent = done.saturating_mul(100) / total_bytes.max(1);
                 let progress = BurnProgress {
+                    evidence: Default::default(),
                     ejected: false,
                     preparation_percent: (!cancelled).then_some(percent.min(100) as u8),
                     stage: if cancelled {

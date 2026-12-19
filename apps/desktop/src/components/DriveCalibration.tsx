@@ -1,3 +1,4 @@
+import type { QueueSettings } from "../lib/printQueue";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { IconImage, IconDisc } from "./Icons";
 import { matchMediaId } from "@holodisc/optical/bdStock";
@@ -29,7 +30,8 @@ export function useDriveCalibration(key: string | null, mediaPreset: MediaPreset
     if (!key) return null;
     try { return readProfile(localStorage, key, mediaPreset); } catch { return null; }
   }, [key, version, mediaPreset]);
-  const estimate = !saved && edgeCorrection(key, {mediaPreset, spiralShearTrimDeg}, fullStereo);
+  const estimate = useMemo(() => !saved && edgeCorrection(key, {mediaPreset, spiralShearTrimDeg}, fullStereo),
+    [key, mediaPreset, spiralShearTrimDeg, fullStereo, saved]);
   const [trial, setTrial] = useState<DriveProfile | null>(null);
   useEffect(() => { setTrial(null); }, [key, mediaPreset]);
   const temporary = trial && trial.key === key && trial.mediaPreset === mediaPreset ? trial : null;
@@ -83,7 +85,11 @@ export function useDriveCalibration(key: string | null, mediaPreset: MediaPreset
       {key && error === key && <span role="alert">Could not save calibration on this device.</span>}
     </section>
   );
-  return { active, panel, temporary: !!temporary };
+  // A missing disc defers the choice. With a matched disc, preserve what the sheet showed.
+  const choice: QueueSettings["calibration"] | null = temporary ? null : active
+    ? { kind: saved ? "saved" : "suggested", profile: active }
+    : { kind: key ? "manual" : "automatic" };
+  return { active, choice, panel, temporary: !!temporary };
 }
 
 function ConfirmProfile({ save, sixBars }: { save: (visible: boolean) => void; sixBars?: boolean }) {

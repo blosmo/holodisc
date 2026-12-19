@@ -57,9 +57,10 @@ export function studioTargetClusters({ span, format }: Pick<StudioDocument, "spa
   return format === "dvdr" ? FULL_DVD_CLUSTERS : FULL_DISC_CLUSTERS;
 }
 
-export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg">) {
+export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast">) {
   const stock = doc.mediaPreset;
   return {
+    ...(doc.format === "dvdr" ? { dvdCalibration: doc.dvdCalibration, dvdContrast: doc.dvdContrast } : {}),
     bdStock: doc.format === "bdr" && stock !== "sonyBD" ? parseStock(stock) : "standard" as const,
     spiralShearTrimDeg: doc.spiralShearTrimDeg,
   };

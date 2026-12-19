@@ -32,13 +32,19 @@ export function burnReport(format: DiscFormat, os: string | undefined, drive: Op
   probe: DiscProbe | null, speed: BurnSpeed, progress: BurnProgress) {
   const model = [probe?.vendor || drive?.vendor, probe?.product || drive?.product].map(hardware).join(" ");
   const polarity = format === "bdr" ? " · " + (probe?.bdPolarity?.toUpperCase() ?? "HTL/LTH unknown") : "";
+  const facts = progress.evidence;
   return [
     `HoloDisc ${version} · ${hardware(os)}`,
     `Drive: ${model} · Firmware: ${hardware(probe?.revision || drive?.revision)}`,
     `Disc: ${hardware(probe?.profileName)} · Media ID: ${hardware(probe?.mediaId)}${polarity}`,
     `Selected speed: ${speed === "max" ? "Max" : speed.slice(1) + "×"}`,
-    formatDriveRates(progress),
+    progress.requestedKbs ? "Nominal drive rates · " + formatDriveRates(progress) : null,
+    progress.speedMbS > 0 ? `Average write throughput · ${progress.speedMbS.toFixed(2)} MiB/s` : null,
     `Stage: ${progress.stage === "failed" ? progress.failedAt ?? "unknown" : progress.stage} · ${progress.bytesWritten} bytes written`,
+    facts && `Cache flush: ${facts.cacheFlushed ? "confirmed" : "unconfirmed"} · Disc closure: ${facts.finalDiscStatus === 2 ? "confirmed" : "unconfirmed"}`,
+    facts && (facts.requiredSamples > 0
+      ? `Verified sectors: ${facts.verifiedSamples}/${facts.requiredSamples}. Visibility must be checked separately.`
+      : progress.stage === "completed" ? "No readback requested" : null),
     progress.stage === "failed" ? "Error: " + failureDetails(progress.message) : null,
   ].filter(Boolean).join("\n");
 }

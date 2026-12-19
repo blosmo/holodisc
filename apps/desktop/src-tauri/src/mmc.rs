@@ -293,6 +293,12 @@ pub fn write12(lba: u32, blocks: u32, streaming: bool) -> Vec<u8> {
     c
 }
 
+pub fn read_sector(lba: u32) -> Vec<u8> {
+    let mut c = write10(lba, 1);
+    c[0] = 0x28;
+    c
+}
+
 pub fn write10(lba: u32, blocks: u16) -> Vec<u8> {
     let mut c = vec![0u8; 10];
     c[0] = Opcode::Write10 as u8;

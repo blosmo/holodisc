@@ -131,7 +131,7 @@ impl Drop for Win32SptiTransport {
 }
 
 impl MmcTransport for Win32SptiTransport {
-    fn verify_bdr_after_close(&self) -> bool { true }
+    fn verify_after_close(&self) -> bool { true }
     fn execute(
         &mut self,
         cdb: &[u8],

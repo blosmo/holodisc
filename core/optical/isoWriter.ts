@@ -33,8 +33,9 @@ import { invertSectorScramblerInto, PRESET_BYTE_PATTERNS, type BytePattern } fro
 import {
   DVD_CLUSTERS_PER_LAYER,
   DVD_FIRST_LAYER0_PSN,
-  DVD_GEOMETRY,
-  DVD_INNER_RADIUS_MM,
+  dvdGeometry,
+  type DvdCalibration,
+  DVD_LOW_DENSITY,
   DVD_DARK_FILLER_BYTE,
   fillDvdArtworkSector,
   invertDvdSectorScramblerInto,
@@ -82,6 +83,9 @@ export const FULL_DVD_CLUSTERS = DVD_CLUSTERS_PER_LAYER;
 export type { DiscFormat } from "./dvd";
 
 function formatParams(format: DiscFormat = "bdr", cdCalibration?: CdCalibration, options?: IsoPlanOptions) {
+  if ((options?.dvdCalibration || options?.dvdContrast) && (format !== "dvdr" || options.mode !== "hologram")) {
+    throw new Error("DVD settings require DVD artwork.");
+  }
   if (format === "cdr700") {
     return {
       format,
@@ -93,12 +97,13 @@ function formatParams(format: DiscFormat = "bdr", cdCalibration?: CdCalibration,
     };
   }
   if (format === "dvdr") {
+    const geometry = dvdGeometry(options?.dvdCalibration);
     return {
       format: "dvdr" as const,
       maxClusters: DVD_CLUSTERS_PER_LAYER,
       firstPsn: DVD_FIRST_LAYER0_PSN,
-      innerRadiusMm: DVD_INNER_RADIUS_MM,
-      geometry: DVD_GEOMETRY,
+      innerRadiusMm: geometry.r0,
+      geometry,
       label: "single-layer DVD-R",
     };
   }
@@ -222,6 +227,8 @@ export interface IsoBuildOptions {
   contrastRings?: boolean;
   bdStock?: BdStock;
   spiralShearTrimDeg?: number;
+  dvdCalibration?: DvdCalibration;
+  dvdContrast?: boolean;
   cdCalibration?: CdCalibration;
   volumeId?: string;
   createdAt?: Date;
@@ -229,7 +236,7 @@ export interface IsoBuildOptions {
   mediaPosition?: MediaPosition;
 }
 
-export type IsoPlanOptions = Pick<IsoBuildOptions, "mode" | "format" | "clusters" | "volumeId" | "media" | "mediaPosition" | "createdAt" | "cdCalibration" | "bdStock" | "spiralShearTrimDeg" | "contrastRings">;
+export type IsoPlanOptions = Pick<IsoBuildOptions, "mode" | "format" | "clusters" | "volumeId" | "media" | "mediaPosition" | "createdAt" | "dvdCalibration" | "dvdContrast" | "cdCalibration" | "bdStock" | "spiralShearTrimDeg" | "contrastRings">;
 
 export function calibrationBands(clusters: number, firstCluster = 0, format: DiscFormat = "bdr", fp = formatParams(format), contrastRings = false): CalibrationBand[] {
   if (format === "cdr700") return [];
@@ -551,7 +558,7 @@ function* clusterJobs(options: IsoBuildOptions, scratch?: Uint8Array): Generator
     return bands[0];
   };
   const field = options.field;
-  const filler: PatternCursor = { bytes: plan.format === "dvdr" ? [DVD_DARK_FILLER_BYTE] : field?.cell.filler.bytes ?? [0xaa], phase: 0 };
+  const filler: PatternCursor = { bytes: plan.format === "dvdr" ? [options.dvdContrast ? DVD_LOW_DENSITY : DVD_DARK_FILLER_BYTE] : field?.cell.filler.bytes ?? [0xaa], phase: 0 };
   const trim = options.spiralShearTrimDeg ?? 0;
   const dvdShear = Number.isFinite(trim) ? Math.min(60, Math.max(-60, trim)) * Math.PI / 180 : 0;
   const calCursor: PatternCursor = { bytes: [0xaa], phase: 0 };
@@ -656,7 +663,7 @@ function* clusterJobs(options: IsoBuildOptions, scratch?: Uint8Array): Generator
         fillPattern(target, 0, BYTES_PER_SECTOR, filler);
       } else if (field && fp.format === "dvdr") {
         fillDvdArtworkSector(target, lba, compressed ? rCov0 : field.rMinMm,
-          compressed ? rCov1 : field.rMaxMm, dvdShear, field);
+          compressed ? rCov1 : field.rMaxMm, dvdShear, field, fp.geometry, options.dvdContrast);
       }
       if (fp.format === "dvdr") {
         invertDvdSectorScramblerInto(target, fp.firstPsn + lba, out, off);

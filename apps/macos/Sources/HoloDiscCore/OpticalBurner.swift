@@ -590,6 +590,11 @@ public enum BurnStage: Sendable, Hashable {
     }
 }
 
+/// Drive evidence only. Optical appearance requires a separate observation.
+public enum RecordingVerdict: Sendable, Hashable {
+    case incomplete, closedWithoutReadback, samplesMatched
+}
+
 public struct BurnProgress: Sendable, Hashable {
     public var stage: BurnStage
     public var clustersWritten: Int
@@ -600,7 +605,16 @@ public struct BurnProgress: Sendable, Hashable {
     public var usedWrite10Fallback: Bool = false
     public var nominalStartKBs: UInt32?
     public var nominalEndKBs: UInt32?
+    public internal(set) var cacheFlushed = false
+    public internal(set) var finalDiscStatus: UInt8?
+    public internal(set) var requiredSectorCount = 0
     public var verifiedSectorCount = 0
+
+    public var recordingVerdict: RecordingVerdict {
+        guard totalClusters > 0, clustersWritten == totalClusters, cacheFlushed,
+              finalDiscStatus == 2, requiredSectorCount == verifiedSectorCount else { return .incomplete }
+        return requiredSectorCount == 0 ? .closedWithoutReadback : .samplesMatched
+    }
     /// Capture the writing drive here. The selected drive can be re-probed
     /// after a failure or ejected before the user copies this report.
     public internal(set) var writingProbe: DiscProbe?
@@ -623,11 +637,17 @@ public struct BurnProgress: Sendable, Hashable {
         if let start = nominalStartKBs, let end = nominalEndKBs {
             lines.append("Drive speed (start/end): \(start)/\(end) kB/s")
         }
+        lines.append("Cache flush: \(cacheFlushed ? "confirmed" : "unconfirmed") · Disc closure: \(finalDiscStatus == 2 ? "confirmed" : "unconfirmed")")
+        if requiredSectorCount > 0 {
+            lines.append("Verified sectors: \(verifiedSectorCount)/\(requiredSectorCount)")
+        } else if recordingVerdict == .closedWithoutReadback {
+            lines.append("No readback requested")
+        }
         if case .failed = stage {
             lines.append("Failed during: \(failedDuring?.label ?? "Preparation")")
             lines.append("Error: \(driveError ?? "No drive error reported")")
         } else if stage == .completed {
-            lines.append("Completed · Verified sectors: \(verifiedSectorCount)")
+            lines.append("Completed")
         }
         return lines.joined(separator: "\n")
     }
@@ -1602,6 +1622,7 @@ struct BurnSession {
             progress.nominalEndKBs = rates.end
         }
         let sampleLBAs: [UInt32] = fast || expected != nil ? [0, UInt32(sectors / 2), UInt32(sectors - 1)] : []
+        progress.requiredSectorCount = sampleLBAs.count
         var samples: [UInt32: [UInt8]] = [:]
 
         if isCancelled() { throw BurnError.cancelled }
@@ -1620,8 +1641,8 @@ struct BurnSession {
         // A fully written disc proceeds through normal finalization.
         defer {
             if isCancelled(), progress.clustersWritten > 0, progress.clustersWritten < total {
-                _ = try? runOnceAndPollReady("SYNCHRONIZE CACHE", MMCCDB.synchronizeCache(),
-                                            timeout: Self.longTimeout, pollDeadlineSeconds: 120)
+                progress.cacheFlushed = (try? runOnceAndPollReady("SYNCHRONIZE CACHE", MMCCDB.synchronizeCache(),
+                                            timeout: Self.longTimeout, pollDeadlineSeconds: 120)) == true
             }
         }
         try forEachClusterBatch(source, limit: total, maxBatchClusters: { batchSize }) { raw, batchCount in
@@ -1668,6 +1689,7 @@ struct BurnSession {
         }
         enter(.synchronizing)
         try runOnceAndPollReady("SYNCHRONIZE CACHE", MMCCDB.synchronizeCache(), timeout: Self.longTimeout)
+        progress.cacheFlushed = true
         enter(.closingTrack)
         // A drive that already closed the track rejects this as an illegal
         // request; FINALIZE closes any open track itself, and the disc
@@ -1691,6 +1713,7 @@ struct BurnSession {
         }
         let disc = MMCCDB.parseDiscInformation(try read("READ DISC INFORMATION", MMCCDB.readDiscInformation(), length: 34,
                                                         minimumLength: 34))
+        progress.finalDiscStatus = disc.discStatus
         guard disc.discStatus == 2 else {
             throw BurnError.command("FINALIZE", "disc did not finalize (status \(disc.discStatus))")
         }
@@ -1700,6 +1723,9 @@ struct BurnSession {
                 throw BurnError.command("READ(10)", "Sector verification failed at LBA \(sample).")
             }
             progress.verifiedSectorCount += 1
+        }
+        guard progress.recordingVerdict != .incomplete else {
+            throw BurnError.command("FINALIZE", "Disc finalization incomplete.")
         }
         enter(.completed)
     }
