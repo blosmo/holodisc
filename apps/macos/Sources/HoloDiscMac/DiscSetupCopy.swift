@@ -1,0 +1,125 @@
+import HoloDiscCore
+
+/// Every sentence a person reads about disc setup and disc packs. The words match
+/// `setupCopy` in `desktop/src/lib/discSetup.ts`. People read "pack", never "profile".
+enum DiscSetupCopy {
+    // First launch
+    static let welcomeTitle = "Welcome to HoloDisc"
+    static let welcome = "Design a picture, then burn it onto a disc. HoloDisc helps you set up CDs and DVDs when you burn."
+    static let startDesigning = "Start designing"
+    static let setUpMyDiscs = "Set up my discs"
+
+    // The one setup screen
+    static func title(_ state: DiscSetupState) -> String {
+        switch state {
+        case .noDrive: "Connect your disc burner"
+        case .checking: "Checking the disc…"
+        case .empty, .other: "Put in a blank CD"
+        case .blank: "Burn a test disc"
+        case .finished: "Measure this CD"
+        case .dvd: "Choose your DVD"
+        case .problem: "HoloDisc can't use this disc"
+        }
+    }
+    /// A problem has its own reason instead.
+    static func text(_ state: DiscSetupState) -> String {
+        switch state {
+        case .noDrive: "HoloDisc finds it on its own."
+        case .checking: "This takes a few seconds."
+        case .empty: "Use one from the pack you want to print on."
+        case .blank: "It shows HoloDisc how this pack is made, so your pictures come out straight. You do this once per pack. It takes about 10 minutes."
+        case .finished: "Use a full CD from the pack you want to print on. This takes about 2 minutes and changes nothing on it."
+        case .dvd: "HoloDisc can't measure DVDs yet, so pick yours from the list."
+        case .other: "Only CDs and DVDs need this setup."
+        case .problem: ""
+        }
+    }
+    static let burnTest = "Burn test disc"
+    static let measure = "Measure"
+    static let checkAgain = "Check again"
+    static let noSpareDisc = "No spare disc? Choose from the list"
+    static let drive = "Drive"
+    static func updates(_ name: String) -> String { "This updates “\(name)”." }
+
+    // Product list
+    static let listTitle = "Choose from the list"
+    static let list = "Pick the exact same product. The code near the center hole tells you which one you have."
+    static let search = "Brand or code"
+    static let sameCode = "same maker's code as your disc"
+    static let noMatch = "No match. Burn a test disc instead."
+
+    // Burn and measure
+    static let burning = "Burning the test disc"
+    static let measuring = "Measuring the disc"
+    static let keep = "Leave the drive connected. Leave the disc in."
+    static let stop = "Stop"
+    static let stopping = "Stopping…"
+    static let reloadTitle = "Load the disc again"
+    static let reload = "Open the tray, close it again, then measure. The drive needs to see the finished disc."
+    static let openTray = "Open tray"
+
+    // Look
+    static let lookTitle = "Look at the disc"
+    static let look = "Tilt the disc under one lamp. Do you see four bright rings?"
+    static let ringsFaint = "No, or very faint"
+    static let ringsSeen = "Yes, four rings"
+    static let faintTitle = "Try another brand"
+    static let faint = "HoloDisc measured this pack, but its discs don't show a clear picture in this drive. Try another brand."
+
+    // Ready
+    static func ready(_ format: DiscProfile.Format) -> String { format == .cd ? "Your CDs are ready" : "Your DVDs are ready" }
+    static func saved(_ name: String) -> String { "HoloDisc saved this pack as “\(name)” and uses it when you burn." }
+    static func suggestedName(kind: String) -> String { "\(kind) pack" }
+
+    // Problems
+    static let problemTitle = "Setup didn't finish"
+    static let cannotMeasure = "This drive couldn't measure the disc. Choose the product from the list."
+    static let tooShort = "The disc has too little data to measure. Use a full disc from the same pack."
+    static let burnStopped = "The burn stopped. This disc can't be used again."
+    static let quitTitle = "HoloDisc is setting up a disc."
+    static let quit = "Stop disc setup before you quit."
+
+    // Shared buttons
+    static let back = "Back"
+    static let cancel = "Cancel"
+    static let done = "Done"
+
+    // Settings
+    static let packs = "Disc packs"
+    static let noPacks = "Set up a pack of CDs or DVDs once. HoloDisc remembers it."
+    static let setUpPack = "Set up a pack"
+    static let importPack = "Import…"
+    static let exportPack = "Export…"
+    static let measuredAndSeen = "Measured and seen"
+    static let measured = "Measured"
+    static let fromList = "From the list"
+    static let name = "Name"
+    static let adjust = "Adjust"
+    static let twist = "Twist"
+    static let twistHelp = "Straight lines still curve? Move Twist a few degrees and burn again."
+    static let plainRing = "Prevent disconnects"
+    static let plainRingHelp = "Leaves a thin plain ring in the picture. Some CD drives disconnect without it."
+    static let innerEdge = "Inner edge (mm)"
+    static let outerEdge = "Outer edge (mm)"
+    static func code(_ code: String) -> String { "Code \(code)" }
+    static func measured(on date: String) -> String { "measured \(date)" }
+    static let saveChanges = "Save changes"
+    static let measureAgain = "Measure again"
+    static let delete = "Delete"
+    static func deleteTitle(_ name: String) -> String { "Delete “\(name)”?" }
+    static let deleteHelp = "You can't undo this. Export the pack first if you want to keep it."
+
+    // Burn sheet
+    static let setUpFirst = "Set up this pack first"
+    static let setUpFirstText = "Without it, your picture can come out twisted."
+    static let setUp = "Set up"
+    static let pack = "Disc pack"
+    static let change = "Change"
+    static let none = "None"
+    static let setUpPackMenu = "Set up a pack…"
+    static let withoutPack = "Without a pack, your picture can come out twisted."
+    static let otherDisc = "The pack you used last is a different disc. Pick the one that matches."
+    static let packSetsTrack = "The disc pack sets the track. To change Twist, open Settings → Disc packs → Adjust."
+
+    static let parallels = "Parallels Desktop is open. Quit it before you burn. It can take over the drive."
+}

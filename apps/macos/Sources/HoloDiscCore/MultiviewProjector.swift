@@ -31,6 +31,8 @@ public struct HologramField: Sendable, Hashable {
     /// Tilt-animation or `.stereoParallax3D` light-field codebook weights (nil for static single-view).
     public var animation: FieldAnimation? = nil
     public var parallax: ParallaxReport? = nil
+    /// True when a CD shows a picture straight from its pixels.
+    public var holdsFlatPicture = false
 
     public var fillerBytes: [UInt8] { CarrierLibrary.darkField.bytes }
 
@@ -149,6 +151,8 @@ public enum MultiviewProjector {
         public var rasterSize = 384
         // Turntable wedges are rendered as static frames, but keep their original stereo optics.
         var isTurntableFrame = false
+        /// The measured pack this field is for. It moves the media zone to its real radius.
+        public var discProfile: DiscProfile?
         public init(radialBins: Int = 160, angularBins: Int = 768, rasterSize: Int = 384) {
             self.radialBins = radialBins
             self.angularBins = angularBins
@@ -158,8 +162,23 @@ public enum MultiviewProjector {
         /// Coarse draft used while the user drags / scrubs sliders.
         public static let interactive = Options(radialBins: 64, angularBins: 256, rasterSize: 160)
 
-        /// Master field for export / burn.
+        /// Master field for export / burn on DVD and BD.
         public static let burnMaster = Options(radialBins: 320, angularBins: 1536, rasterSize: 768)
+
+        /// Master field for export / burn. A CD's spots are fine enough to show a sharper picture.
+        public static func burn(_ format: DiscFormat, discProfile: DiscProfile? = nil) -> Options {
+            var options = format == .cdr700 ? Options(radialBins: 680, angularBins: 4096, rasterSize: 1536) : burnMaster
+            options.discProfile = discProfile
+            return options
+        }
+
+        /// The settled preview. A flat picture needs more cells than a relief to look like itself.
+        public static func preview(_ project: DiscProject, discProfile: DiscProfile? = nil) -> Options {
+            let flat = project.layers.contains { $0.isVisible && project.drawsFlat($0) }
+            var options = flat ? Options(radialBins: 340, angularBins: 2048, rasterSize: 768) : Options()
+            options.discProfile = discProfile
+            return options
+        }
     }
 
     /// Five stereo camera tilt angles synthesized for `.stereoParallax3D`.
@@ -338,7 +357,7 @@ public enum MultiviewProjector {
         out.reserveCapacity(count)
         for layer in project.layers {
             let key = PlacedMeshIdentity(layer)
-            guard layer.isVisible else {
+            guard layer.isVisible, !project.drawsFlat(layer) else {
                 out.append(PlacedLayerMesh(layerID: layer.id, identity: key, mesh: .empty))
                 continue
             }
@@ -362,7 +381,8 @@ public enum MultiviewProjector {
             let layer = project.layers[i]
             let key = PlacedMeshIdentity(layer)
             identities.append(key)
-            guard layer.isVisible else { continue }
+            // A flat picture has no relief to show or to light.
+            guard layer.isVisible, !project.drawsFlat(layer) else { continue }
             if let hit = cache.get(key) {
                 meshes[i] = hit
             } else {
@@ -428,7 +448,10 @@ public enum MultiviewProjector {
         }
         let prepared = TileWall.prepareForActiveTile(baseProject, placed: baseMeshes)
         let project = prepared.project
-        let meshes = prepared.placed
+        let pictures = FlatPicture.all(in: project)
+        let meshes = pictures.isEmpty ? prepared.placed : prepared.placed.enumerated().map { index, mesh in
+            pictures.contains { $0.layerIndex == index } ? .empty : mesh
+        }
         let views = max(1, min(64, project.views))
         let binsPerView = max(4, Int((Double(options.angularBins) / Double(views)).rounded()))
         let angularBins = binsPerView * views
@@ -439,7 +462,7 @@ public enum MultiviewProjector {
         let cells = project.layers.map { layer in
             solveGratingCell(targetPeriodUm: layer.carrierPeriodUm, brilliance: 1, dark: !layer.isVisible)
         }
-        let mediaBand = project.mediaDesignBand()
+        let mediaBand = project.mediaDesignBand(discProfile: options.discProfile)
         let elevation = project.lightElevationDeg * .pi / 180
         let azimuth = project.lightAzimuthDeg * .pi / 180
         let light = simd_normalize(SIMD3(cos(elevation) * cos(azimuth), cos(elevation) * sin(azimuth), sin(elevation)))
@@ -614,19 +637,26 @@ public enum MultiviewProjector {
             }
             coverageSum += sector.coverage
         }
-        var dark = 0, holo = 0
-        for k in brightness.indices where mediaMask[k] == 0 {
-            holo += 1
-            if brightness[k] < 0.05 { dark += 1 }
-        }
-        return HologramField(
+        var field = HologramField(
             views: views, radialBins: radialBins, angularBins: angularBins, binsPerView: binsPerView,
             rMinMm: rMin, rMaxMm: rMax, brightness: brightness, layerIndex: layerIndex, mediaMask: mediaMask,
-            cells: cells, mediaDesignBand: mediaBand,
-            darkFieldRatio: holo > 0 ? Double(dark) / Double(holo) : 1,
+            cells: cells, mediaDesignBand: mediaBand, darkFieldRatio: 1,
             meanCoverage: coverageSum / Double(views), viewSlotDeg: 360 / Double(views),
             normalTangential: normalTangential, depthMm: depthMm
         )
+        if !pictures.isEmpty {
+            field.holdsFlatPicture = true
+            let grid = project.tileGrid?.normalized
+            FlatPicture.draw(pictures, tile: grid?.isActive == true ? grid : nil, into: &field)
+            field.meanCoverage = Double(field.layerIndex.lazy.filter { $0 != 255 }.count) / Double(field.layerIndex.count)
+        }
+        var dark = 0, holo = 0
+        for k in field.brightness.indices where field.mediaMask[k] == 0 {
+            holo += 1
+            if field.brightness[k] < 0.05 { dark += 1 }
+        }
+        field.darkFieldRatio = holo > 0 ? Double(dark) / Double(holo) : 1
+        return field
     }
 
     /// True multi-angle binocular stereo light-field (`.stereoParallax3D`):
@@ -657,7 +687,7 @@ public enum MultiviewProjector {
         let cells = project.layers.map { layer in
             solveGratingCell(targetPeriodUm: layer.carrierPeriodUm, brilliance: 1, dark: !layer.isVisible)
         }
-        let mediaBand = project.mediaDesignBand()
+        let mediaBand = project.mediaDesignBand(discProfile: options.discProfile)
         let elevation = project.lightElevationDeg * .pi / 180
         let azimuth = project.lightAzimuthDeg * .pi / 180
         let light = simd_normalize(SIMD3(cos(elevation) * cos(azimuth), cos(elevation) * sin(azimuth), sin(elevation)))

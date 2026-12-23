@@ -293,6 +293,36 @@ pub fn write12(lba: u32, blocks: u32, streaming: bool) -> Vec<u8> {
     c
 }
 
+pub fn read_sector(lba: u32) -> Vec<u8> {
+    let mut c = write10(lba, 1);
+    c[0] = 0x28;
+    c
+}
+
+/// READ(12) with FUA, so the drive answers from the disc and not from its cache.
+pub fn read12_uncached(lba: u32) -> Vec<u8> {
+    let mut c = vec![0u8; 12];
+    c[0] = 0xA8;
+    c[1] = 0x08;
+    put32(&mut c, 2, lba);
+    put32(&mut c, 6, 1);
+    c
+}
+
+pub fn read_capacity() -> Vec<u8> {
+    let mut c = vec![0u8; 10];
+    c[0] = 0x25;
+    c
+}
+
+pub fn read_dvd_structure(format: u8, allocation: u16) -> Vec<u8> {
+    let mut c = vec![0u8; 12];
+    c[0] = 0xAD;
+    c[7] = format;
+    put16(&mut c, 8, allocation);
+    c
+}
+
 pub fn write10(lba: u32, blocks: u16) -> Vec<u8> {
     let mut c = vec![0u8; 10];
     c[0] = Opcode::Write10 as u8;
@@ -340,6 +370,36 @@ pub fn parse_atip(response: &[u8]) -> Option<(u16, u32)> {
     }
     let sectors = ((m * 60 + s) * 75 + f).checked_sub(150)?;
     (sectors > 0).then_some((profile, sectors))
+}
+
+/// The start of the lead-in names the maker of the dye or stamper, not the product.
+pub fn parse_atip_code(response: &[u8]) -> Option<String> {
+    parse_atip(response)?;
+    let (m, s, f) = (response[8], response[9], response[10]);
+    (m >= 90 && s < 60 && f < 75).then(|| format!("{m}:{s:02}.{f:02}"))
+}
+
+fn printable(parts: &[&[u8]], separator: &str) -> Option<String> {
+    let text = parts.iter()
+        .map(|part| part.iter().take_while(|b| (0x20..0x7f).contains(*b)).map(|&b| b as char).collect::<String>().trim().to_owned())
+        .filter(|part| !part.is_empty()).collect::<Vec<_>>().join(separator);
+    (text.len() >= 3).then_some(text)
+}
+
+/// DVD-R and DVD-RW pre-recorded lead-in (format 0Eh). Blocks 3 and 4 hold the maker's code.
+pub fn parse_dvd_minus_code(response: &[u8]) -> Option<String> {
+    let blocks = response.get(4..40)?;
+    if blocks[16] != 3 || blocks[24] != 4 {
+        return None;
+    }
+    printable(&[&blocks[17..23], &blocks[25..31]], "")
+}
+
+/// DVD+R and DVD+RW address in pregroove (format 11h): maker, type and revision.
+pub fn parse_dvd_plus_code(response: &[u8]) -> Option<String> {
+    let adip = response.get(4..4 + 31)?;
+    let id = printable(&[&adip[19..27], &adip[27..30]], "-")?;
+    Some(format!("{id}-{:02}", adip[30]))
 }
 
 pub fn set_cd_speed(write_kbs: u32) -> Vec<u8> {
@@ -739,6 +799,27 @@ impl SenseCode {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn media_codes_come_from_the_right_fields() {
+        let mut atip = vec![0; 28];
+        atip[1] = 26;
+        atip[6] = 0x80;
+        atip[8..11].copy_from_slice(&[97, 26, 66]);
+        atip[12..15].copy_from_slice(&[79, 59, 69]);
+        assert_eq!(super::parse_atip_code(&atip).as_deref(), Some("97:26.66"));
+        let mut minus = vec![0; 44];
+        minus[20] = 3;
+        minus[21..26].copy_from_slice(b"TYG03");
+        minus[28] = 4;
+        assert_eq!(super::parse_dvd_minus_code(&minus).as_deref(), Some("TYG03"));
+        assert_eq!(super::parse_dvd_minus_code(&[0; 44]), None);
+        let mut plus = vec![0; 260];
+        plus[23..30].copy_from_slice(b"CMC MAG");
+        plus[31..34].copy_from_slice(b"M01");
+        assert_eq!(super::parse_dvd_plus_code(&plus).as_deref(), Some("CMC MAG-M01-00"));
+        assert_eq!(super::parse_dvd_plus_code(&[0; 10]), None);
+    }
+
     use super::*;
 
     #[test]

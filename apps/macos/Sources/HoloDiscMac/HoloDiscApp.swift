@@ -7,6 +7,8 @@ import HoloDiscCore
 import SwiftUI
 
 #if HOLODISC_NIGHTLY
+let nightlyVersionLabel = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.1") + "-nightly"
+
 struct NightlyBadge: View {
     var body: some View {
         Label("Nightly", systemImage: "moon.stars.fill")
@@ -43,6 +45,16 @@ public struct HoloDiscApp: App {
         .defaultSize(width: 1460, height: 900)
         .windowToolbarStyle(.unified)
         .commands {
+            #if HOLODISC_NIGHTLY
+            CommandGroup(replacing: .appInfo) {
+                Button("About HoloDisc Nightly") {
+                    NSApp.orderFrontStandardAboutPanel(options: [
+                        .applicationVersion: nightlyVersionLabel,
+                        .version: ""
+                    ])
+                }
+            }
+            #endif
             CommandGroup(after: .appInfo) {
                 if AppUpdater.shared.enabled {
                     Button("Check for Updates…") { AppUpdater.shared.check(model: model, menu: true) }
@@ -266,6 +278,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if let approved = AppUpdater.shared.approveRestart(model: model) {
                 return approved ? .terminateNow : .terminateCancel
             }
+            if model.isSettingUpDisc, !model.selectedDrive.isVirtual {
+                let setupAlert = NSAlert()
+                setupAlert.alertStyle = .critical
+                setupAlert.messageText = DiscSetupCopy.quitTitle
+                setupAlert.informativeText = DiscSetupCopy.quit
+                setupAlert.runModal()
+                return .terminateCancel
+            }
             if model.isBurnActive, model.burnedDrive?.isVirtual == false {
                 let burnAlert = NSAlert()
                 burnAlert.alertStyle = .critical
@@ -397,11 +417,12 @@ struct ContentView: View {
         .sheet(isPresented: $model.showZoetropeSheet) { ZoetropeDecalSheetView(model: model) }
         .sheet(isPresented: $model.showFirstDiscSheet, onDismiss: {
             guard model.guideFirstDisc else { return }
-            if model.canOpenDriveCalibration { model.openDriveCalibration() }
-            else { model.guideFirstDisc = false }
+            model.guideFirstDisc = false
+            model.openDiscSetup(from: .studio)
         }) {
-            FirstDiscSheet { model.finishFirstDiscSetup(checkDrive: $0) }
+            FirstDiscSheet { model.finishFirstDiscSetup(setUpDiscs: $0) }
         }
+        .sheet(item: model.discSetup(in: .studio)) { DiscSetupSheet(setup: $0) }
         .sheet(isPresented: $model.showOnboardingSheet) { AgentOnboardingSheet(model: model) }
         .modifier(FeedbackSheetPresenter(model: model))
         .sheet(item: $model.splatPrepSession) { session in
@@ -820,6 +841,7 @@ struct DriveStatusMenu: View {
         if let probe = readyProbe {
             return probe.isBDRSRM ? "BD-R Ready" : "\(probe.profileName) Ready"
         }
+        if DriveIssue(model.driveProbeError) == .finishedDisc { return DriveIssue.finishedDiscText }
         return drive.bsdName == nil && model.connectedProbe == nil ? "Drive Empty" : "Check Disc"
     }
 

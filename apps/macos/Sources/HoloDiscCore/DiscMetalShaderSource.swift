@@ -26,7 +26,7 @@ struct DiscUniforms {
     float4 field;       // rMin, rMax, trackPitchUm, periodScale
     float4 flags;       // twin, dvd, darkPeriodUm, time
     float4 media;       // rMin, rMax, active, overlayLift
-    float4 overlay;     // overlay alpha, unused…
+    float4 overlay;     // overlay alpha, flat picture, unused…
 };
 
 struct DiscOut {
@@ -153,6 +153,11 @@ fragment float4 disc_fragment(DiscOut in [[stage_in]],
             // outside the narrow rainbow diffraction angle without faking spectral color.
             float etched = pow(clamp(cell.r, 0.0, 1.0), 0.75) * inField;
             float3 etchedSheen = float3(0.028, 0.036, 0.048) * etched * (0.65 + 0.35 * max(dot(N, V), 0.0));
+            if (u.overlay.y > 0.5) {
+                // A flat picture on a CD: matte bright areas, seen from every side, without a carrier's colours.
+                etchedSheen = float3(0.60, 0.66, 0.74) * pow(clamp(cell.r, 0.0, 1.0), 2.2) * inField;
+                plusRgb = minusRgb = float3(0.0);
+            }
             color = mix(color, tirBlack, 0.7) + etchedSheen + plusRgb + minusRgb + trackRgb;
         }
         float band = smoothstep(INNER, INNER + 0.25, r) * (1.0 - smoothstep(OUTER - 0.25, OUTER, r));

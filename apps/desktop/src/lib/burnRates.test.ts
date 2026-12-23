@@ -175,13 +175,12 @@ test("the drive test records only a completed test with the captured identity, e
     expect(opticalImageInfo("HD_FP_RADIAL")).toMatchObject({
       clusters: 381856, mediaPreset: "cmcmagBA5", parallax: true,
     });
-    expect(render("completed", null, "HD_FP_EXPERIMENT")).toContain("60 mm to the right of center");
-    expect(render("completed", null, "HD_FP_CAL")).not.toContain("532 nm");
   } else {
     expect(() => opticalImageInfo("HD_REF_LINES")).toThrow(/Unsupported/);
     expect(() => opticalImageInfo("HD_FP_RADIAL")).toThrow(/Unsupported/);
-    expect(render("completed", null, "HD_FP_EXPERIMENT")).toContain("Project white light");
   }
+  expect(render("completed", null, "HD_FP_EXPERIMENT")).toContain("60 mm to the right of center");
+  expect(render("completed", null, "HD_FP_CAL")).not.toContain("532 nm");
 });
 
 test("only advertised fast BD-R strategies appear, including at the drive limit", () => {

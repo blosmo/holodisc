@@ -28,6 +28,14 @@ export function focusFrontFace(doc: StudioDocument, layer: StudioLayer): StudioL
   return Math.abs(layer.zOffsetMm - zOffsetMm) < 1e-6 ? layer : { ...layer, zOffsetMm };
 }
 
+/** Disc artwork keeps its natural depth with its face in the disc plane, on DVD too, so a format change keeps it sharp. */
+export function placeFaceInDiscPlane(doc: StudioDocument, layer: StudioLayer): StudioLayer {
+  return focusFrontFace(
+    { ...doc, format: "bdr", renderStyle: "stereoParallax3D", stereoViewPreset: "continuousFullBand8" },
+    { ...layer, depthScale: 1 },
+  );
+}
+
 // Only call for newly inserted geometry, or when the user explicitly requests a refit.
 export function fitParallax(doc: StudioDocument, layer: StudioLayer): StudioLayer {
   if (doc.format !== "bdr" || doc.renderStyle !== "stereoParallax3D" || layer.kind !== "model3D") return layer;

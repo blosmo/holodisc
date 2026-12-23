@@ -21,12 +21,92 @@ enum StudioSnapshotQA {
             }
             return
         }
+        if let index = args.firstIndex(of: "--snapshot-disc-setup"), index + 1 < args.count {
+            let outDir = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+            Task { @MainActor in
+                let finished = await captureDiscSetup(outputDir: outDir)
+                exit(finished ? 0 : 1)
+            }
+            return
+        }
+        if let index = args.firstIndex(of: "--snapshot-home"), index + 1 < args.count {
+            let outDir = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+            Task { @MainActor in exit(await captureHome(outputDir: outDir) ? 0 : 1) }
+            return
+        }
         guard let idx = args.firstIndex(of: "--snapshot-qa"), idx + 1 < args.count else { return }
         let outDir = URL(fileURLWithPath: args[idx + 1], isDirectory: true)
         Task { @MainActor in
             await execute(outputDir: outDir)
             exit(0)
         }
+    }
+
+    /// Home with five saved discs, at the smallest and at the default window size.
+    private static func captureHome(outputDir: URL) async -> Bool {
+        guard HoloDiscPaths.isOverridden else {
+            fputs("[QA] Set HOLODISC_SUPPORT_DIR to an empty folder first.\n", stderr)
+            return false
+        }
+        let model = StudioModel.shared, store = ProjectStore.standard
+        do {
+            try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+            for (index, template) in StarterTemplate.galleryCases.prefix(5).enumerated() {
+                let url = store.projectsDirectory.appending(path: "\(template.label).\(ProjectStore.fileExtension)")
+                var project = template.project()
+                project.title = template.label
+                try ProjectStore.save(project, to: url,
+                                      savedAt: Date().addingTimeInterval(-3600 * Double(index + 1)))
+            }
+        } catch {
+            fputs("[QA] \(error.localizedDescription)\n", stderr)
+            return false
+        }
+        try? await Task.sleep(for: .seconds(1))
+        guard let window = NSApp.windows.first(where: { $0.frame.width > 600 }) else { return false }
+        AppInstallCoordinator.shared.showInstallSheet = false
+        model.showOnboardingSheet = false
+        model.showFirstDiscSheet = false
+        model.showHome = true
+        model.refreshSavedProjects()
+        for (name, size) in [("home-smallest-window", NSSize(width: 960, height: 620)),
+                             ("home-default-window", NSSize(width: 1460, height: 900))] {
+            window.setContentSize(size)
+            NSApp.activate(ignoringOtherApps: true)
+            window.makeKeyAndOrderFront(nil)
+            for _ in 0..<100 where !homeThumbnailsReady(model) { try? await Task.sleep(for: .milliseconds(200)) }
+            try? await Task.sleep(for: .milliseconds(800))
+            await saveWindow(window, model: model, to: outputDir.appending(path: "\(name).png"))
+        }
+        // The names of the templates, then the third card pressed.
+        window.setContentSize(NSSize(width: 960, height: 620))
+        try? await Task.sleep(for: .milliseconds(500))
+        guard let scroll = firstScrollView(in: window.contentView), let document = scroll.documentView else { return false }
+        let bottom = max(0, document.frame.height - scroll.contentView.bounds.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.isFlipped ? bottom : 0))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        try? await Task.sleep(for: .milliseconds(500))
+        await saveWindow(window, model: model, to: outputDir.appending(path: "home-templates.png"))
+        guard let press = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: NSPoint(x: 592, y: 330), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1) else { return false }
+        window.sendEvent(press)
+        try? await Task.sleep(for: .milliseconds(400))
+        await saveWindow(window, model: model, to: outputDir.appending(path: "home-template-press.png"))
+        return homeThumbnailsReady(model)
+    }
+
+    private static func firstScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scroll = view as? NSScrollView { return scroll }
+        return view.subviews.lazy.compactMap { firstScrollView(in: $0) }.first
+    }
+
+    private static func homeThumbnailsReady(_ model: StudioModel) -> Bool {
+        let thumbnails = ProjectThumbnailStore.shared
+        return model.savedProjects.count >= 5 && model.savedProjects.allSatisfy { thumbnails.thumbnail(for: $0) != nil }
+            && StarterTemplate.galleryCases.allSatisfy { thumbnails.thumbnail(for: $0) != nil }
     }
 
     private static func renderTemplateGallery(outputDir: URL) async {
@@ -155,7 +235,7 @@ enum StudioSnapshotQA {
         model.newProject()
     }
 
-    private static func waitForCompose(_ model: StudioModel) async {
+    static func waitForCompose(_ model: StudioModel) async {
         for _ in 0..<80 {
             if !model.isComputing && !model.isFieldDraft { break }
             try? await Task.sleep(for: .milliseconds(100))
@@ -187,13 +267,13 @@ enum StudioSnapshotQA {
         )
     }
 
-    private static func saveWindow(_ window: NSWindow, model: StudioModel, to url: URL) async {
+    static func saveWindow(_ window: NSWindow, model: StudioModel, to url: URL, liveSheet: Bool = false) async {
         guard let themeFrame = window.contentView?.superview else { return }
         // Flush pending SwiftUI layout before a headless snapshot, even when occluded.
         window.contentView?.needsLayout = true
         themeFrame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
-        if #available(macOS 14.4, *), window.sheets.isEmpty {
+        if #available(macOS 14.4, *), window.sheets.isEmpty || liveSheet {
             do {
                 if let image = try await studioImage(window),
                    let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {

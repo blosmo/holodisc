@@ -51,8 +51,21 @@ extension HoloDiscApp {
         let arguments = CommandLine.arguments
         if arguments.dropFirst().first == UpdateRelaunch.flag {
             UpdateRelaunch.finish(arguments)
+        } else if arguments.contains(MeasureDiscCommand.flag) {
+            measureDisc(arguments)
         } else {
             main()
         }
+    }
+
+    /// No window and no app: only the measurement, then exit.
+    private static func measureDisc(_ arguments: [String]) -> Never {
+        let job = Task.detached { exit(await MeasureDiscCommand.run(arguments)) }
+        // Control-C stops between two reads, so the drive gets its normal read speed back.
+        signal(SIGINT, SIG_IGN)
+        let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+        interrupt.setEventHandler { job.cancel() }
+        interrupt.resume()
+        withExtendedLifetime(interrupt) { dispatchMain() }
     }
 }

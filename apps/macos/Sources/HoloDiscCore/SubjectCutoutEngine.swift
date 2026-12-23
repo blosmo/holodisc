@@ -77,7 +77,9 @@ public enum SubjectCutoutEngine {
         let (w, h, rgba) = rasterizeRGBA(cgImage, maxDimension: maxDimension)
 
         // 1. Native transparency (SVGs & transparent PNGs)
-        if !forceNeural && (isSVG || borderTransparencyRatio(rgba, w: w, h: h) >= 0.18) {
+        let backdrop = analyzeBorderBackdrop(rgba, w: w, h: h)
+        let seeThrough = borderTransparencyRatio(rgba, w: w, h: h) >= 0.18
+        if !forceNeural && (seeThrough || (isSVG && !backdrop.isSolid)) {
             let (cw, ch, cropped) = cropToForeground(rgba, w: w, h: h)
             let mode = classifyGraphicVsPhoto(cropped, w: cw, h: ch, isSVG: isSVG)
             return SubjectCutoutResult(width: cw, height: ch, rgba: cropped,
@@ -85,13 +87,8 @@ public enum SubjectCutoutEngine {
         }
 
         // 2. Uniform solid backdrop (logos, icons, graphics on solid white/black/color background)
-        let backdrop = analyzeBorderBackdrop(rgba, w: w, h: h)
         if !forceNeural && backdrop.isSolid {
-            let cut = removeSolidBackdrop(rgba, w: w, h: h, bg: backdrop.rgb, tolerance: 36)
-            let (cw, ch, cropped) = cropToForeground(cut, w: w, h: h)
-            let mode = classifyGraphicVsPhoto(cropped, w: cw, h: ch, isSVG: false)
-            return SubjectCutoutResult(width: cw, height: ch, rgba: cropped,
-                                       backend: .solidBackdrop, recommendedMode: mode)
+            return cutSolidBackdrop(rgba, w: w, h: h, bg: backdrop.rgb)
         }
 
         // 3. Apple Vision Neural Engine foreground subject mask (macOS 14+)
@@ -104,11 +101,75 @@ public enum SubjectCutoutEngine {
         }
 
         // Graceful fallback
-        let cut = removeSolidBackdrop(rgba, w: w, h: h, bg: backdrop.rgb, tolerance: 42)
-        let (cw, ch, cropped) = cropToForeground(cut, w: w, h: h)
-        let mode = classifyGraphicVsPhoto(cropped, w: cw, h: ch, isSVG: false)
-        return SubjectCutoutResult(width: cw, height: ch, rgba: cropped,
-                                   backend: .solidBackdrop, recommendedMode: mode)
+        return cutSolidBackdrop(rgba, w: w, h: h, bg: backdrop.rgb, tolerance: 42)
+    }
+
+    /// Cuts a picture out of its solid backdrop. In a graphic, the backdrop also shows through closed shapes:
+    /// the middle of an "O", or everything inside a round frame. In a photo, such an area is part of the subject.
+    static func cutSolidBackdrop(_ rgba: [UInt8], w: Int, h: Int, bg: (Int, Int, Int),
+                                 tolerance: Double = 36) -> SubjectCutoutResult {
+        let filled = removeSolidBackdrop(rgba, w: w, h: h, bg: bg, tolerance: tolerance)
+        let (fw, fh, shape) = cropToForeground(filled, w: w, h: h)
+        let mode = classifyGraphicVsPhoto(shape, w: fw, h: fh, isSVG: false)
+        if mode == .photoDepth {
+            return SubjectCutoutResult(width: fw, height: fh, rgba: shape, backend: .solidBackdrop, recommendedMode: mode)
+        }
+        let open = removeSolidBackdrop(rgba, w: w, h: h, bg: bg, tolerance: tolerance, openGaps: true)
+        let (cw, ch, cropped) = cropToForeground(open, w: w, h: h)
+        return SubjectCutoutResult(width: cw, height: ch, rgba: cropped, backend: .solidBackdrop, recommendedMode: mode)
+    }
+
+    /// True for a round picture with open space inside, such as a disc label.
+    static func isDiscArtwork(_ cutout: SubjectCutoutResult) -> Bool {
+        let w = cutout.width, h = cutout.height
+        var outside = [Bool](repeating: false, count: w * h)
+        var queue: [Int] = []
+        queue.reserveCapacity(w * h)
+        func visit(_ x: Int, _ y: Int) {
+            guard x >= 0, y >= 0, x < w, y < h else { return }
+            let i = y * w + x
+            guard !outside[i], cutout.rgba[i * 4 + 3] < 128 else { return }
+            outside[i] = true
+            queue.append(i)
+        }
+        for x in 0..<w { visit(x, 0); visit(x, h - 1) }
+        for y in 0..<h { visit(0, y); visit(w - 1, y) }
+        var head = 0
+        while head < queue.count {
+            let x = queue[head] % w, y = queue[head] / w
+            head += 1
+            visit(x - 1, y); visit(x + 1, y); visit(x, y - 1); visit(x, y + 1)
+        }
+
+        var minX = w, minY = h, maxX = -1, maxY = -1, ink = 0
+        for i in 0..<(w * h) where !outside[i] {
+            if cutout.rgba[i * 4 + 3] >= 128 { ink += 1 }
+            let x = i % w, y = i / w
+            minX = min(minX, x); maxX = max(maxX, x)
+            minY = min(minY, y); maxY = max(maxY, y)
+        }
+        let area = Double(w * h - queue.count)
+        guard area > 0 else { return false }
+        let width = Double(maxX - minX + 1), height = Double(maxY - minY + 1)
+        guard abs(width / height - 1) <= 0.04 else { return false }
+        return abs(area / (width * height) - .pi / 4) < 0.03 && Double(ink) <= area * 0.75
+    }
+
+    /// How an extruded picture is cut and where it goes on the disc.
+    public struct ExtrudePlacement: Sendable, Hashable {
+        public var isDiscArtwork: Bool
+        public var resolution: Int
+        public var alphaThreshold: Double
+        public var coverZoom: Double
+        public var yaw3DDeg: Double
+        public var pitch3DDeg: Double
+    }
+
+    /// Disc artwork lies flat over the whole disc and is cut finely. A logo floats at an angle.
+    public static func placement(for cutout: SubjectCutoutResult) -> ExtrudePlacement {
+        isDiscArtwork(cutout)
+            ? ExtrudePlacement(isDiscArtwork: true, resolution: 320, alphaThreshold: 0.5, coverZoom: 1, yaw3DDeg: 0, pitch3DDeg: 0)
+            : ExtrudePlacement(isDiscArtwork: false, resolution: 128, alphaThreshold: 0.35, coverZoom: 0.72, yaw3DDeg: -18, pitch3DDeg: 12)
     }
 
     /// Extrudes a cut-out 2D RGBA silhouette into a watertight, chamfered beveled 3D solid mesh
@@ -124,7 +185,7 @@ public enum SubjectCutoutEngine {
         let width = cutout.width, height = cutout.height
         let rgba = cutout.rgba
         let aspect = Double(width) / Double(max(1, height))
-        let res = min(240, max(48, resolution))
+        let res = min(320, max(48, resolution))
         let gw = aspect >= 1 ? res : max(24, Int((Double(res) * aspect).rounded()))
         let gh = aspect >= 1 ? max(24, Int((Double(res) / aspect).rounded())) : res
 
@@ -370,7 +431,12 @@ public enum SubjectCutoutEngine {
         return (Double(near) / Double(rs.count) >= 0.84, bg)
     }
 
-    private static func removeSolidBackdrop(_ src: [UInt8], w: Int, h: Int, bg: (Int, Int, Int), tolerance: Double) -> [UInt8] {
+    /// Smaller enclosed spots are noise, not a gap in the drawing.
+    private static let minGapPixels = 9
+
+    /// Backdrop colour inside a closed shape stays filled, unless `openGaps` is set.
+    private static func removeSolidBackdrop(_ src: [UInt8], w: Int, h: Int, bg: (Int, Int, Int), tolerance: Double,
+                                            openGaps: Bool = false) -> [UInt8] {
         var out = src
         let count = w * h
         var visited = [UInt8](repeating: 0, count: count)
@@ -395,14 +461,28 @@ public enum SubjectCutoutEngine {
         for x in 0..<w { seed(x, 0); seed(x, h - 1) }
         for y in 1..<max(1, h - 1) { seed(0, y); seed(w - 1, y) }
 
-        while head < tail {
-            let cur = queue[head]; head += 1
-            let cx = cur % w, cy = cur / w
-            let nbrs = [cx > 0 ? cur - 1 : -1, cx < w - 1 ? cur + 1 : -1,
-                        cy > 0 ? cur - w : -1, cy < h - 1 ? cur + w : -1]
-            for ni in nbrs where ni >= 0 && visited[ni] == 0 {
-                if src[ni * 4 + 3] < 20 || dist(ni) <= tolerance {
-                    visited[ni] = 1; isBg[ni] = 1; queue[tail] = ni; tail += 1
+        func spread() {
+            while head < tail {
+                let cur = queue[head]; head += 1
+                let cx = cur % w, cy = cur / w
+                let nbrs = [cx > 0 ? cur - 1 : -1, cx < w - 1 ? cur + 1 : -1,
+                            cy > 0 ? cur - w : -1, cy < h - 1 ? cur + w : -1]
+                for ni in nbrs where ni >= 0 && visited[ni] == 0 {
+                    if src[ni * 4 + 3] < 20 || dist(ni) <= tolerance {
+                        visited[ni] = 1; isBg[ni] = 1; queue[tail] = ni; tail += 1
+                    }
+                }
+            }
+        }
+        spread()
+
+        if openGaps {
+            for i in 0..<count where visited[i] == 0 {
+                let first = tail
+                seed(i % w, i / w)
+                spread()
+                if tail - first < minGapPixels {
+                    for k in first..<tail { isBg[queue[k]] = 0 }
                 }
             }
         }

@@ -475,7 +475,7 @@ public actor WishboxPrintSpooler {
         )
         let isDryRun = job.dryRun
         var writer = try await Task.detached(priority: .userInitiated) { () -> HybridISOWriter in
-            let field = AnimationComposer.compose(project, options: isDryRun ? .interactive : .burnMaster)
+            let field = AnimationComposer.compose(project, options: isDryRun ? .interactive : .burn(project.discFormat))
             return try HybridISOWriter(project: project, field: field)
         }.value
 

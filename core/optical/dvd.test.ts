@@ -145,3 +145,27 @@ describe("ECMA-267 DVD-R / DVD+R channel & spiral geometry", () => {
     expect([...seen].every(byte => [0, 1, 0x11, 0x33, 0x55, 0xaa].includes(byte))).toBe(true);
   });
 });
+
+it("maps experimental DVD contrast to distinct transition densities", () => {
+  const field = projectMultiviewField(modelMesh("star"), { views: 1, radialBins: 16, angularBins: 32 });
+  const key = dvdSectorKeystream(DVD_FIRST_LAYER0_PSN + 32);
+  for (const [level, high] of [[0, 0], [0.5, 64], [1, 128]]) {
+    field.field.fill(level);
+    const iso = buildIsoImage({ mode: "hologram", format: "dvdr", clusters: 8, field, dvdContrast: true });
+    const data = iso.slice(65536, 65536 + 128).map((b, i) => b ^ key[i]);
+    expect(data).toEqual(new Uint8Array(128).fill(0x92).fill(0xa5, 0, high));
+  }
+});
+
+it("uses measured DVD geometry for both planning and placement", () => {
+  const field = projectMultiviewField(modelMesh("star"), { views: 8, radialBins: 16, angularBins: 32 });
+  const options = { mode: "hologram", format: "dvdr", clusters: 8, field, createdAt: new Date(0) } as const;
+  const dvdCalibration = { innerRadiusMm: 24.053927, trackPitchUm: 0.74240473 };
+  const adjusted = { ...options, dvdCalibration };
+  expect(planIso(adjusted).hologramRegion).not.toEqual(planIso(options).hologramRegion);
+  const a = buildIsoImage(options), b = buildIsoImage(adjusted);
+  expect(a.slice(32768, 43008)).toEqual(b.slice(32768, 43008));
+  expect(a.subarray(65536).some((v, i) => v !== b[i + 65536])).toBe(true);
+  expect(() => planIso({ ...adjusted, format: "bdr" })).toThrow();
+  expect(() => planIso({ ...options, dvdCalibration: { ...dvdCalibration, trackPitchUm: NaN } })).toThrow();
+});

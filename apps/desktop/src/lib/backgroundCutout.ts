@@ -222,9 +222,12 @@ function analyzeBorderBackdrop(
   return { isSolid: uniformRatio >= 0.84, bgR, bgG, bgB, uniformRatio };
 }
 
+/** Smaller enclosed spots are noise, not a gap in the drawing. */
+const MIN_GAP_PIXELS = 9;
+
 /**
  * Border-seeded BFS flood-fill with soft anti-aliased transition fringe for clean solid-backdrop
- * logos & graphics. Never punches holes inside enclosed foreground shapes.
+ * logos & graphics. Backdrop colour inside a closed shape stays filled, unless `openGaps` is set.
  */
 export function removeSolidBackdrop(
   srcRgba: Uint8ClampedArray,
@@ -234,6 +237,7 @@ export function removeSolidBackdrop(
   bgG: number,
   bgB: number,
   tolerance = 36,
+  openGaps = false,
 ): Uint8ClampedArray {
   const out = new Uint8ClampedArray(srcRgba);
   const count = w * h;
@@ -267,23 +271,36 @@ export function removeSolidBackdrop(
     trySeed(w - 1, y);
   }
 
-  while (head < tail) {
-    const cur = queue[head++];
-    const cx = cur % w;
-    const cy = (cur - cx) / w;
-    const neighbors = [
-      cx > 0 ? cur - 1 : -1,
-      cx < w - 1 ? cur + 1 : -1,
-      cy > 0 ? cur - w : -1,
-      cy < h - 1 ? cur + w : -1,
-    ];
-    for (const ni of neighbors) {
-      if (ni < 0 || visited[ni]) continue;
-      if (srcRgba[ni * 4 + 3] < 20 || colorDist(ni) <= tolerance) {
-        visited[ni] = 1;
-        isBg[ni] = 1;
-        queue[tail++] = ni;
+  const spread = () => {
+    while (head < tail) {
+      const cur = queue[head++];
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      const neighbors = [
+        cx > 0 ? cur - 1 : -1,
+        cx < w - 1 ? cur + 1 : -1,
+        cy > 0 ? cur - w : -1,
+        cy < h - 1 ? cur + w : -1,
+      ];
+      for (const ni of neighbors) {
+        if (ni < 0 || visited[ni]) continue;
+        if (srcRgba[ni * 4 + 3] < 20 || colorDist(ni) <= tolerance) {
+          visited[ni] = 1;
+          isBg[ni] = 1;
+          queue[tail++] = ni;
+        }
       }
+    }
+  };
+  spread();
+
+  if (openGaps) {
+    for (let i = 0; i < count; i++) {
+      if (visited[i]) continue;
+      const first = tail;
+      trySeed(i % w, Math.floor(i / w));
+      spread();
+      if (tail - first < MIN_GAP_PIXELS) for (let k = first; k < tail; k++) isBg[queue[k]] = 0;
     }
   }
 
@@ -396,6 +413,67 @@ export function classifyGraphicVsPhoto(
 }
 
 /**
+ * Cut a picture out of its solid backdrop. In a graphic, the backdrop also shows through closed shapes:
+ * the middle of an "O", or everything inside a round frame. In a photo, such an area is part of the subject.
+ */
+export function cutSolidBackdrop(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  bg: { bgR: number; bgG: number; bgB: number },
+  tolerance = 36,
+): Pick<CutoutResult, "width" | "height" | "rgba" | "recommendedMode"> {
+  const filled = removeSolidBackdrop(rgba, w, h, bg.bgR, bg.bgG, bg.bgB, tolerance);
+  const shape = cropToForegroundBounds(filled, w, h);
+  const recommendedMode = classifyGraphicVsPhoto(shape.rgba, shape.width, shape.height, false);
+  if (recommendedMode === "photoDepth") return { ...shape, recommendedMode };
+  const open = removeSolidBackdrop(rgba, w, h, bg.bgR, bg.bgG, bg.bgB, tolerance, true);
+  return { ...cropToForegroundBounds(open, w, h), recommendedMode };
+}
+
+/** True for a round picture with open space inside, such as a disc label. */
+export function isDiscArtwork({ rgba, width: w, height: h }: Pick<CutoutResult, "rgba" | "width" | "height">): boolean {
+  const outside = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let tail = 0;
+  const visit = (x: number, y: number) => {
+    if (x < 0 || y < 0 || x >= w || y >= h) return;
+    const i = y * w + x;
+    if (outside[i] || rgba[i * 4 + 3] >= 128) return;
+    outside[i] = 1;
+    queue[tail++] = i;
+  };
+  for (let x = 0; x < w; x++) { visit(x, 0); visit(x, h - 1); }
+  for (let y = 0; y < h; y++) { visit(0, y); visit(w - 1, y); }
+  for (let head = 0; head < tail; head++) {
+    const x = queue[head] % w, y = Math.floor(queue[head] / w);
+    visit(x - 1, y); visit(x + 1, y); visit(x, y - 1); visit(x, y + 1);
+  }
+
+  let minX = w, minY = h, maxX = -1, maxY = -1, ink = 0;
+  for (let i = 0; i < w * h; i++) {
+    if (outside[i]) continue;
+    if (rgba[i * 4 + 3] >= 128) ink++;
+    const x = i % w, y = Math.floor(i / w);
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y);
+  }
+  const area = w * h - tail, width = maxX - minX + 1, height = maxY - minY + 1;
+  if (area === 0 || Math.abs(width / height - 1) > 0.04) return false;
+  return Math.abs(area / (width * height) - Math.PI / 4) < 0.03 && ink <= area * 0.75;
+}
+
+/**
+ * Disc artwork lies flat over the whole disc, is cut finely and has its face in the disc plane, where every
+ * view shows it in the same place. A logo floats at an angle with as much depth as fits.
+ */
+export function extrudePlacement(cutout: Pick<CutoutResult, "rgba" | "width" | "height">) {
+  return isDiscArtwork(cutout)
+    ? { cut: { resolution: 320, alphaThreshold: 0.5 }, pose: { coverZoom: 1, yaw3DDeg: 0, pitch3DDeg: 0 }, depth: "face" as const }
+    : { cut: { resolution: 128 }, pose: { coverZoom: 0.72, yaw3DDeg: -18, pitch3DDeg: 12 }, depth: "fit" as const };
+}
+
+/**
  * One-step SOTA background cutout:
  * - Preserves clean native transparency on SVGs / transparent PNGs
  * - Instantly cuts uniform solid backdrops on logos & icons (< 15 ms)
@@ -414,7 +492,9 @@ export async function removeBackgroundSota(
   const { width, height, rgba } = await decodeDataUrlToRgba(dataUrl, maxSide);
 
   // 1. Native transparency (SVGs & transparent PNGs)
-  if (!options.forceNeural && (options.isSvg || borderTransparencyRatio(rgba, width, height) >= 0.18)) {
+  const backdrop = analyzeBorderBackdrop(rgba, width, height);
+  const seeThrough = borderTransparencyRatio(rgba, width, height) >= 0.18;
+  if (!options.forceNeural && (seeThrough || (options.isSvg && !backdrop.isSolid))) {
     const cropped = cropToForegroundBounds(rgba, width, height);
     return {
       width: cropped.width,
@@ -427,19 +507,10 @@ export async function removeBackgroundSota(
   }
 
   // 2. Uniform solid backdrop (logos / icons / graphics on white/black/color background)
-  const backdrop = analyzeBorderBackdrop(rgba, width, height);
   if (!options.forceNeural && backdrop.isSolid) {
     options.onProgress?.(45, "Cutting clean solid backdrop...");
-    const cut = removeSolidBackdrop(rgba, width, height, backdrop.bgR, backdrop.bgG, backdrop.bgB);
-    const cropped = cropToForegroundBounds(cut, width, height);
-    return {
-      width: cropped.width,
-      height: cropped.height,
-      rgba: cropped.rgba,
-      cutoutDataUrl: rgbaToDataUrl(cropped.rgba, cropped.width, cropped.height) || dataUrl,
-      backend: "solidBackdrop",
-      recommendedMode: classifyGraphicVsPhoto(cropped.rgba, cropped.width, cropped.height, false),
-    };
+    const cut = cutSolidBackdrop(rgba, width, height, backdrop);
+    return { ...cut, cutoutDataUrl: rgbaToDataUrl(cut.rgba, cut.width, cut.height) || dataUrl, backend: "solidBackdrop" };
   }
 
   // 3. SOTA MIT open-source neural background removal: BiRefNet_lite ONNX via Transformers.js
@@ -472,22 +543,14 @@ export async function removeBackgroundSota(
         cutoutDataUrl: rgbaToDataUrl(cropped.rgba, cropped.width, cropped.height) || dataUrl,
         backend: "biRefNetLite",
         recommendedMode: classifyGraphicVsPhoto(cropped.rgba, cropped.width, cropped.height, false),
-      };
+        };
     }
   } catch {
     // Graceful fallback to solid backdrop flood-fill if WebGPU/WASM/network unavailable
   }
 
-  const fallback = removeSolidBackdrop(rgba, width, height, backdrop.bgR, backdrop.bgG, backdrop.bgB, 42);
-  const cropped = cropToForegroundBounds(fallback, width, height);
-  return {
-    width: cropped.width,
-    height: cropped.height,
-    rgba: cropped.rgba,
-    cutoutDataUrl: rgbaToDataUrl(cropped.rgba, cropped.width, cropped.height) || dataUrl,
-    backend: "solidBackdrop",
-    recommendedMode: classifyGraphicVsPhoto(cropped.rgba, cropped.width, cropped.height, false),
-  };
+  const cut = cutSolidBackdrop(rgba, width, height, backdrop, 42);
+  return { ...cut, cutoutDataUrl: rgbaToDataUrl(cut.rgba, cut.width, cut.height) || dataUrl, backend: "solidBackdrop" };
 }
 
 // ---------------------------------------------------------------------------
@@ -508,7 +571,7 @@ export function extrudeSilhouetteTo3DMesh(
 ): Mesh & { normals: Float32Array } {
   const s: SilhouetteExtrudeSettings = { ...DEFAULT_SILHOUETTE_EXTRUDE, ...rawSettings };
   const aspect = width / Math.max(1, height);
-  const res = Math.max(48, Math.min(240, Math.round(s.resolution)));
+  const res = Math.max(48, Math.min(320, Math.round(s.resolution)));
   const gw = aspect >= 1 ? res : Math.max(24, Math.round(res * aspect));
   const gh = aspect >= 1 ? Math.max(24, Math.round(res / aspect)) : res;
 

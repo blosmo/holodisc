@@ -299,6 +299,20 @@ enum StudioE2EHarness {
         try assertTrue(focused.zOffsetMm != moved.zOffsetMm && model.project.layers.first == focused, "Focus failed")
         model.undo()
         try assertTrue(model.project.layers.first == moved, "Focus undo failed")
+
+        let design = model.project
+        var temporary = PrintSettings()
+        temporary.span = design.discSpan == .full ? .quickRing : .full
+        temporary.smartTrim = !design.trimUnusedOuterMargin
+        let draft = temporary.applying(to: design)
+        try assertTrue(model.project == design && model.canRedo, "Print preview changed the document or history")
+        model.applyPrintSettings(temporary)
+        try assertTrue(model.project == draft, "Print settings were not applied")
+        model.undo()
+        try assertTrue(model.project == design, "Print settings did not undo as one edit")
+        model.redo()
+        try assertTrue(model.project == draft, "Print settings did not redo as one edit")
+        model.undo()
         let saved = support.appending(path: "Drag-\(UUID().uuidString).holodisc")
         try ProjectStore.save(model.project, to: saved)
         let movedCanvas = try await checkVisibleGeometry(model)
@@ -359,14 +373,14 @@ enum StudioE2EHarness {
         // Wait briefly for window & AppDelegate setup to finish.
         try? await Task.sleep(for: .milliseconds(500))
 
-        // 1. Studio window + bundle icon + v2.2.7 metadata
+        // 1. Studio window + bundle icon + v2.3.0 metadata
         await record("window-and-bundle") {
             let hasWindow = NSApp.windows.contains { $0.isVisible && $0.frame.width > 500 }
             try assertTrue(hasWindow, "Main HoloDisc window did not become visible")
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
             let iconName = Bundle.main.object(forInfoDictionaryKey: "CFBundleIconName") as? String ?? ""
             if Bundle.main.bundleURL.pathExtension == "app" {
-                try assertTrue(version == "2.2.7", "Expected CFBundleShortVersionString 2.2.7, got \(version)")
+                try assertTrue(version == "2.3.0", "Expected CFBundleShortVersionString 2.3.0, got \(version)")
                 try assertTrue(iconName == "HoloDisc", "Expected CFBundleIconName HoloDisc, got \(iconName)")
                 let assetsCar = Bundle.main.resourceURL?.appending(path: "Assets.car").path ?? ""
                 try assertTrue(FileManager.default.fileExists(atPath: assetsCar), "Missing Icon Composer Assets.car")
@@ -461,8 +475,33 @@ enum StudioE2EHarness {
                 for (format, label) in [(DiscFormat.bdr25, "BD-R"), (.dvdr47, "DVD+R"), (.cdr700, "CD-RW")] {
                     let hint = BurnSheetView.humanReadableProbeIssue("No medium", driveName: "Drive", format: format)
                     try assertTrue(hint.contains(label), "Empty-drive advice did not match \(format)")
+                    let used = BurnSheetView.humanReadableProbeIssue(DriveIssue.finishedDiscText, driveName: "Drive", format: format)
+                    try assertTrue(used.contains(label) && !used.lowercased().contains("eject"),
+                                   "Used-disc advice did not match \(format)")
                 }
                 return "Cancelled preparation clears its target and stale actions cannot start another job"
+            }
+
+            await record("setup-sets-disc-type") {
+                guard let cd = DiscProfile.library.first(where: { $0.format == .cd }) else {
+                    throw NSError(domain: "StudioE2E", code: 1, userInfo: [NSLocalizedDescriptionKey: "No CD in the list"])
+                }
+                model.newProject()
+                let fresh = model.project
+                model.useDiscType(of: cd)
+                try assertTrue(model.project.discFormat == .cdr700 && model.canUndo, "An untouched design kept its disc type")
+                model.undo()
+                try assertTrue(model.project == fresh, "Undo did not bring the disc type back")
+                model.newProject()
+                model.project.title = "Edited"
+                let edited = model.project
+                model.useDiscType(of: cd)
+                try assertTrue(model.project == edited, "Setup changed an edited design")
+                try assertTrue(model.saveNowSync(), "Could not save the edited design")
+                model.useDiscType(of: cd)
+                try assertTrue(model.project == edited, "Setup changed a saved design")
+                model.newProject()
+                return "Only an untouched design follows the new pack, and Undo works"
             }
 
             await record("cancel-virtual-write") {

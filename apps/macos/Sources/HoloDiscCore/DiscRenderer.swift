@@ -216,6 +216,7 @@ public final class DiscRenderer {
     private var cachedLayerRings: [UUID: GPULayerRing] = [:]
     private var fieldRange = SIMD2<Float>(Float(BD.innerRadiusMm), Float(BD.outerRadiusMm))
     private var mediaBand: SIMD2<Float>?
+    private var showsFlatPicture = false
     public var settings = DiscRenderSettings()
 
     public init(device: MTLDevice, colorFormat: MTLPixelFormat = .bgra8Unorm,
@@ -319,6 +320,7 @@ public final class DiscRenderer {
             fieldTexture = target
         }
         fieldRange = SIMD2(Float(field.rMinMm), Float(field.rMaxMm))
+        showsFlatPicture = field.holdsFlatPicture
         mediaBand = field.mediaDesignBand.map { SIMD2(Float($0.lowerBound), Float($0.upperBound)) }
     }
 
@@ -449,7 +451,7 @@ public final class DiscRenderer {
             field: SIMD4(fieldRange.x, fieldRange.y, Float(BD.trackPitchUm), Float(s.periodScale)),
             flags: SIMD4(s.twinOrders ? 1 : 0, s.dvdGlare ? 1 : 0, Float(CarrierLibrary.darkField.periodUm), Float(s.time)),
             media: SIMD4(mediaBand?.x ?? 0, mediaBand?.y ?? 0, mediaBand == nil ? 0 : 1, Float(s.overlayLiftMm)),
-            overlay: SIMD4(0.94, 0, 0, 0)
+            overlay: SIMD4(0.94, showsFlatPicture ? 1 : 0, 0, 0)
         )
     }
 

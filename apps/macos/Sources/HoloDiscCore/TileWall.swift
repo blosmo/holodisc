@@ -396,7 +396,8 @@ public enum TileWall {
     }
 
     /// Fast per-tile content occupancy analysis across all `cols × rows` discs (up to 144 tiles in < 2 ms).
-    public static func analyzeCoverage(placed: [TriangleMesh], grid: TileGridConfig) -> [TileWallTileInfo] {
+    public static func analyzeCoverage(placed: [TriangleMesh], pictures: [FlatPicture] = [],
+                                       grid: TileGridConfig) -> [TileWallTileInfo] {
         let g = grid.normalized
         let m = metrics(for: g)
         let scale = m.wallScale
@@ -429,6 +430,16 @@ public enum TileWall {
                 for oy in minY...maxY {
                     let rowOff = oy * occRes
                     for ox in minX...maxX { occ[rowOff + ox] = 1 }
+                }
+            }
+        }
+
+        if !pictures.isEmpty {
+            for oy in 0..<occRes {
+                let y = (halfH - (Double(oy) + 0.5) / Double(occRes) * m.wallHeightMm) / scale
+                for ox in 0..<occRes where occ[oy * occRes + ox] == 0 {
+                    let x = ((Double(ox) + 0.5) / Double(occRes) * m.wallWidthMm - halfW) / scale
+                    if pictures.contains(where: { $0.brightness(at: SIMD2(x, y)) > 0 }) { occ[oy * occRes + ox] = 1 }
                 }
             }
         }

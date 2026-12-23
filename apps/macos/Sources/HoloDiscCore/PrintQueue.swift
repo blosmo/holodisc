@@ -3,19 +3,19 @@ import Foundation
 /// Mac writers stream the master directly to the burner. Only the private
 /// copies of queued attachments require space on the temporary volume.
 public enum BurnPreflight {
-    public static func issue(_ project: DiscProject, drive: OpticalDrive, probe: DiscProbe? = nil) -> String? {
+    public static func issue(_ project: DiscProject, drive: OpticalDrive, probe: DiscProbe? = nil,
+                             discProfile: DiscProfile? = nil) -> String? {
         guard !drive.isVirtual else { return nil }
         guard drive.id != 0, project.discFormat != .bdr25 || drive.kind == .bd,
               project.discFormat != .dvdr47 || drive.kind != .cd else {
             return "Choose a writer that supports \(project.discFormat.shortLabel)."
         }
         guard project.layers.contains(where: \.isVisible) else { return "Show at least one layer before burning." }
-        guard project.minimumClusters <= project.discClusters else { return "The files exceed the selected coverage." }
+        guard project.minimumClusters <= project.discClusters(discProfile: discProfile) else { return "The files exceed the selected coverage." }
         if let probe {
             if let reason = probe.notReadyReason { return reason }
             if probe.detectedDiscFormat != project.discFormat { return "Insert a matching blank disc." }
-            let trims = project.trimUnusedOuterMargin && project.discSpan == .full
-            let needed = (trims ? project.minimumClusters : project.discClusters) * BD.sectorsPerCluster
+            let needed = PrintPlan.minimumBlocks(for: project, discProfile: discProfile)
             if needed > Int(probe.freeBlocks) { return "The image exceeds the disc’s free space." }
         }
         return nil
@@ -32,6 +32,97 @@ public enum BurnPreflight {
     }
 }
 
+/// Temporary burn-sheet changes. Never copy artwork, tile selection or attachments
+/// back from a preview. A drive-specific correction is not a document setting.
+public struct PrintSettings: Sendable, Equatable {
+    public var span: DiscSpan?
+    public var smartTrim: Bool?
+    public var stock: BluRayMediaPreset?
+    public var renderStyle: HologramRenderStyle?
+    public var projection: StereoProjectionMode?
+    public private(set) var shear: Double?
+
+    public init() {}
+
+    public mutating func setShear(_ degrees: Double) {
+        shear = degrees.isFinite ? min(45, max(-45, degrees.rounded())) : 0
+    }
+
+    public func applying(to design: DiscProject) -> DiscProject {
+        var copy = design
+        if let span { copy.discSpan = span }
+        if let smartTrim { copy.trimUnusedOuterMargin = smartTrim }
+        if let stock { copy.mediaPreset = stock }
+        if let shear { copy.spiralShearTrimDeg = shear }
+        if let renderStyle {
+            copy.renderStyle = renderStyle
+            if renderStyle == .stereoParallax3D {
+                if copy.stereoViewPreset == nil { copy.stereoViewPreset = .continuousFullBand8 }
+                copy.animation.mode = .static3D
+            }
+        }
+        if let projection { copy.stereoProjectionMode = projection }
+        return copy
+    }
+}
+
+/// One effective document for review, export and mastering. Resolve only
+/// against the captured settings. Later reads can veto Auto, never retune it.
+public struct PrintPlan: Sendable {
+    public enum Correction: Sendable {
+        case manual
+        case saved(Data)
+        case trial(DriveCalibration)
+    }
+
+    public let project: DiscProject
+    public let profile: DriveCalibration?
+    public let selection: DiscProbe.Selection?
+    public var minimumBlocks: Int { Self.minimumBlocks(for: project) }
+    private let captured: DriveCalibration?
+    private let checkedKey: DriveCalibrationKey?
+
+    public init(project: DiscProject, drive: OpticalDrive, probe: DiscProbe?, speed: BurnSpeed,
+                correction: Correction) {
+        selection = probe?.selection
+        let key = DriveCalibrationKey(probe: probe, isVirtual: drive.isVirtual, speed: speed)
+        var saved: DriveCalibration?
+        var checked: DriveCalibrationKey?
+        var applied: DriveCalibration?
+        switch correction {
+        case .manual: break
+        case .trial(let trial):
+            if trial.key == key, trial.preset == project.mediaPreset { applied = trial }
+        case .saved(let data):
+            if let key, project.discFormat == .bdr25 {
+                checked = key
+                saved = DriveCalibration.lookup(key, in: data)
+                applied = saved.flatMap { $0.matchesStock(project.mediaPreset) ? $0 : nil }
+                    ?? DriveCalibration.edgeCorrection(key, project: project)
+            }
+        }
+        checkedKey = checked
+        captured = saved
+        profile = applied
+        self.project = applied?.applying(to: project) ?? project
+    }
+
+    // The precise smart-trim size is validated after full-resolution rendering.
+    static func minimumBlocks(for project: DiscProject, discProfile: DiscProfile? = nil) -> Int {
+        let trims = project.trimUnusedOuterMargin && project.discSpan == .full
+        return (trims ? project.minimumClusters : project.discClusters(discProfile: discProfile)) * BD.sectorsPerCluster
+    }
+
+    fileprivate func profileIssue(stock: BluRayMediaPreset, currentCalibration: Data?) -> String? {
+        if let checkedKey, let currentCalibration,
+           DriveCalibration.lookup(checkedKey, in: currentCalibration) != captured {
+            return "Calibration changed. Re-add the design to use the new settings."
+        }
+        if let captured, captured.preset != stock { return "The saved calibration uses different stock." }
+        return nil
+    }
+}
+
 /// A queue item is a value snapshot. Its private media directory must outlive
 /// the writer, including the last asynchronously produced batch.
 public struct PrintQueueItem: Identifiable, Sendable {
@@ -41,7 +132,9 @@ public struct PrintQueueItem: Identifiable, Sendable {
     public let drive: OpticalDrive
     public let speed: BurnSpeed
     public let eject: Bool
-    private let calibrationData: Data?
+    /// The person's pack of CDs or DVDs, as it was when they added the design.
+    public let discProfile: DiscProfile?
+    private let correction: PrintPlan.Correction
     private let requiredBlocks: Int
     private let sources: [Source]
     private var files: Files?
@@ -50,25 +143,26 @@ public struct PrintQueueItem: Identifiable, Sendable {
     public var prepared: Bool { sources.isEmpty || files != nil }
 
     public init(project: DiscProject, document: Int, drive: OpticalDrive, speed: BurnSpeed,
-                eject: Bool, calibrationData: Data?) throws {
-        if let issue = BurnPreflight.issue(project, drive: drive) { throw BurnError.notReady(issue) }
+                eject: Bool, calibrationData: Data?, discProfile: DiscProfile? = nil) throws {
+        let discProfile = discProfile?.format.discFormat == project.discFormat ? discProfile : nil
+        if let issue = BurnPreflight.issue(project, drive: drive, discProfile: discProfile) { throw BurnError.notReady(issue) }
         original = project
         self.document = document
         self.drive = drive.isVirtual ? .virtualDrive(for: project.discFormat) : drive
         self.speed = speed
         self.eject = eject
-        self.calibrationData = calibrationData
+        self.discProfile = discProfile
+        correction = calibrationData.map(PrintPlan.Correction.saved) ?? .manual
         // Capture every source at Add, before a background worker can
         // begin copying the first of several attachments.
         sources = try project.mediaFiles.map(Source.init)
-        let clusters = project.discClusters
+        let clusters = project.discClusters(discProfile: discProfile)
         guard project.minimumClusters <= clusters else {
             throw HybridISOError.discTooSmall(needed: project.minimumClusters, available: clusters)
         }
         // A trimmed master may occupy less than the full span. Its exact
         // size is checked by BurnSession after composing the field.
-        let trims = project.trimUnusedOuterMargin && project.discSpan == .full
-        requiredBlocks = (trims ? project.minimumClusters : clusters) * BD.sectorsPerCluster
+        requiredBlocks = PrintPlan.minimumBlocks(for: project, discProfile: discProfile)
     }
 
     private struct Source: Equatable, Sendable {
@@ -151,18 +245,17 @@ public struct PrintQueueItem: Identifiable, Sendable {
 
     public func project(for probe: DiscProbe) -> DiscProject {
         precondition(prepared)
+        return plan(for: probe).project
+    }
+
+    fileprivate func plan(for probe: DiscProbe) -> PrintPlan {
         var snapshot = original
         if let files {
             for index in snapshot.mediaFiles.indices {
                 snapshot.mediaFiles[index].url = files.url(index)
             }
         }
-        if let calibrationData, let key = DriveCalibrationKey(probe: probe, isVirtual: drive.isVirtual, speed: speed),
-           let profile = DriveCalibration.lookup(key, in: calibrationData, for: snapshot.mediaPreset)
-                ?? DriveCalibration.edgeCorrection(key, project: snapshot) {
-            return profile.applying(to: snapshot)
-        }
-        return snapshot
+        return PrintPlan(project: snapshot, drive: drive, probe: probe, speed: speed, correction: correction)
     }
 
     /// BSD media nodes come and go on insertion. Bind to the hardware
@@ -178,6 +271,7 @@ public struct PrintQueueItem: Identifiable, Sendable {
             return false
         }
         if drive.isVirtual { return true }
+        if let discProfile, !discProfile.fits(probe) { return false }
         func clean(_ field: String) -> String {
             field.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").uppercased()
         }
@@ -188,23 +282,15 @@ public struct PrintQueueItem: Identifiable, Sendable {
 
     /// Manual printing stays available after an explicit review of unfamiliar stock.
     public func automaticPauseReason(_ probe: DiscProbe, currentCalibration: Data? = nil) -> String? {
+        automaticPauseReason(probe, plan: plan(for: probe), currentCalibration: currentCalibration)
+    }
+
+    fileprivate func automaticPauseReason(_ probe: DiscProbe, plan: PrintPlan, currentCalibration: Data?) -> String? {
         guard !drive.isVirtual, format == .bdr25 else { return nil }
         guard probe.bdPolarity == .htl else { return "Check the package for HTL." }
         guard let stock = probe.detectedMediaPreset else { return "Disc stock is unknown." }
         guard stock == original.mediaPreset else { return "Disc stock differs from the design." }
-        // A queue item owns its settings. Only changes to the exact drive,
-        // firmware, MID and requested speed can invalidate its authorization.
-        if let calibrationData,
-           let key = DriveCalibrationKey(probe: probe, isVirtual: false, speed: speed) {
-            let captured = DriveCalibration.lookup(key, in: calibrationData)
-            if let currentCalibration, DriveCalibration.lookup(key, in: currentCalibration) != captured {
-                return "Calibration changed. Re-add the design to use the new settings."
-            }
-            if let captured, captured.preset != stock {
-                return "The saved calibration uses different stock."
-            }
-        }
-        return nil
+        return plan.profileIssue(stock: stock, currentCalibration: currentCalibration)
     }
 
     public func accepts(_ probe: DiscProbe) -> Bool {
@@ -223,7 +309,20 @@ public struct PrintQueue: Sendable {
     public private(set) var seconds: Int?
     public private(set) var countdownID: UUID?
     private var elapsedGrace = false
-    private var approved: DiscProbe.Selection?
+    public struct Reservation: Sendable {
+        public let item: PrintQueueItem
+        public let plan: PrintPlan
+        public var id: UUID { item.id }
+
+        public func automaticPauseReason(_ probe: DiscProbe, currentCalibration: Data) -> String? {
+            guard plan.selection == probe.selection, item.accepts(probe) else {
+                return "The drive or disc changed. Refresh the drive before burning."
+            }
+            return item.automaticPauseReason(probe, plan: plan, currentCalibration: currentCalibration)
+        }
+    }
+
+    private var approved: Reservation?
     private var blocked: [UInt64: DiscProbe.Selection] = [:]
 
     public init() {}
@@ -257,7 +356,7 @@ public struct PrintQueue: Sendable {
     }
 
     public mutating func cancel() {
-        if let approved, let head = items.first { blocked[head.drive.id] = approved }
+        if let approved { blocked[approved.item.drive.id] = approved.plan.selection }
         setAutomatic(false)
     }
 
@@ -289,13 +388,21 @@ public struct PrintQueue: Sendable {
         }
         guard allowCountdown else { return }
         guard active == nil, automatic, let head = items.first, head.matches(drive), head.accepts(probe),
-              head.automaticPauseReason(probe, currentCalibration: currentCalibration) == nil,
               !waitingForReplacement(drive, probe: probe) else {
             resetCountdown()
             return
         }
-        if approved != probe.selection {
-            approved = probe.selection
+        // The head owns immutable media, speed and writer. Only a new
+        // physical selection or a different head can need a new plan.
+        let existing = approved.flatMap { $0.id == head.id && $0.plan.selection == probe.selection ? $0.plan : nil }
+        let plan = existing ?? head.plan(for: probe)
+        guard plan.minimumBlocks <= Int(probe.freeBlocks),
+              head.automaticPauseReason(probe, plan: plan, currentCalibration: currentCalibration) == nil else {
+            resetCountdown()
+            return
+        }
+        if existing == nil {
+            approved = Reservation(item: head, plan: plan)
             countdownID = UUID()
             seconds = 10
             elapsedGrace = false
@@ -321,15 +428,31 @@ public struct PrintQueue: Sendable {
     /// Reserve a slot and retain the staged files through mastering, writes
     /// and finalization. Pending jobs remain editable during the burn.
     public mutating func reserve(_ id: UUID, drive: OpticalDrive, probe: DiscProbe, auto: Bool,
-                                 currentCalibration: Data? = nil) -> PrintQueueItem? {
-        guard active == nil, let head = items.first, head.id == id, head.matches(drive), head.accepts(probe),
-              auto ? (automatic && elapsedGrace && approved == probe.selection
-                      && head.automaticPauseReason(probe, currentCalibration: currentCalibration) == nil)
-                   : seconds == nil else { return nil }
+                                 currentCalibration: Data? = nil) -> Reservation? {
+        guard active == nil, let head = items.first, head.id == id, head.matches(drive), head.accepts(probe) else {
+            if auto { resetCountdown() }
+            return nil
+        }
+        let reservation: Reservation
+        if auto {
+            guard automatic, let approved else { return nil }
+            guard approved.id == id, approved.plan.selection == probe.selection,
+                  head.automaticPauseReason(probe, plan: approved.plan, currentCalibration: currentCalibration) == nil else {
+                resetCountdown()
+                return nil
+            }
+            guard elapsedGrace else { return nil }
+            reservation = approved
+        } else {
+            guard seconds == nil else { return nil }
+            let plan = head.plan(for: probe)
+            guard plan.minimumBlocks <= Int(probe.freeBlocks) else { return nil }
+            reservation = Reservation(item: head, plan: plan)
+        }
         used(drive, probe: probe)
         active = head
         remove(id)
-        return head
+        return reservation
     }
 
     public mutating func finish(completed: Bool) {

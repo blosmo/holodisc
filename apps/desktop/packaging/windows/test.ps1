@@ -17,6 +17,8 @@ $env:WINDOWS_SIGNING_PROFILE = 'public-test'
 $env:WINDOWS_SIGNING_PUBLISHER = 'Example Publisher'
 $dir = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
 try {
+    $wrong = New-Item -ItemType File -Path (Join-Path $dir.FullName 'HoloDisc Nightly.exe')
+    Assert-Rejected { Sign-Nightly $wrong } 'Unexpected HoloDisc Nightly executable.'
     $path = New-SigningConfig $dir.FullName 'C:\SDK files\signtool.exe' 'C:\Signing tools\client.dll'
     $command = (Get-Content $path -Raw | ConvertFrom-Json).bundle.windows.signCommand
     $metadata = Get-Content (Join-Path $dir.FullName 'metadata.json') -Raw | ConvertFrom-Json

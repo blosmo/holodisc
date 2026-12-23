@@ -4,6 +4,17 @@ import Testing
 
 @Suite("ECMA-130 Mode 1 CD-R and CD-RW")
 struct CDChannelTests {
+    @Test func balancedReliefMatchesPortableEncoder() {
+        var data = [UInt8](repeating: 0, count: BD.bytesPerSector)
+        data.withUnsafeMutableBufferPointer { CD.balanceSector(lba: 117888, into: $0) }
+        #expect(Array(data.prefix(32)) == [
+            119, 0, 0, 0, 0, 0, 0, 0, 0, 107, 0, 0, 0, 0, 0, 0,
+            0, 0, 0, 0, 121, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 70
+        ])
+        #expect(CD.nominalCalibration.encoding == .original)
+        #expect(CD.Calibration(encoding: .balancedV1).encoding == .balancedV1)
+    }
+
     @Test func annexBKnownAnswer() {
         let expected: [UInt8] = [0x01, 0x80, 0x00, 0x60, 0x00, 0x28, 0x00, 0x1E,
                                  0x80, 0x08, 0x60, 0x06, 0xA8, 0x02, 0xFE, 0x81]

@@ -5659,3 +5659,75 @@ input[type="range"]::-webkit-slider-thumb {
   [data-preflight] :is(.burn-mac-header, .burn-mac-footer, .burn-mac-setup-body) { padding: 12px; }
   .burn-rings button { flex-direction: column; font-size: 13px; }
 }
+
+/* Disc setup and profiles */
+.disc-setup {
+  margin: auto;
+  width: min(500px, 94vw);
+  max-height: 90vh;
+  padding: 28px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: 0 16px 70px #0005;
+}
+.disc-setup-work { width: min(600px, 94vw); padding: 0; }
+.disc-setup-work[open] { display: flex; flex-direction: column; overflow: hidden; }
+.disc-setup::backdrop { background: #0007; }
+.disc-setup:not(.disc-setup-work) h2 { margin: 0 32px 8px 0; font-size: 21px; line-height: 1.25; }
+.disc-setup h2:focus { outline: none; }
+.disc-setup p { margin: 0 0 18px; font-size: 14px; line-height: 1.5; color: var(--muted); text-wrap: pretty; }
+.disc-setup p[role=alert], .disc-profiles p[role=alert] { color: var(--text); }
+.disc-setup small, .disc-profiles small, .disc-picker small { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.disc-setup-close { position: absolute; top: 18px; right: 18px; }
+.disc-setup-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.disc-setup-list button {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 13px 14px;
+  text-align: left; font: inherit; color: var(--text); background: transparent;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-card); cursor: pointer;
+}
+.disc-setup-list button:hover { background: var(--surface-subtle-hover); }
+.disc-setup-list span { flex: 1; display: grid; gap: 3px; }
+.disc-setup-list { max-height: 300px; overflow-y: auto; margin: 10px 0; }
+.disc-setup-list button { border-color: transparent; background: var(--panel-2); padding: 10px 12px; }
+.disc-setup input:not([type=checkbox], [type=range]), .disc-profile-editor input:not([type=checkbox], [type=range]) {
+  width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; color: var(--text);
+  background: var(--surface-input); border: 1px solid var(--border-strong); border-radius: var(--radius-control);
+}
+.disc-setup-center { text-align: center; }
+.disc-setup-center h2 { margin: 14px 0 8px; }
+.disc-setup-center p { max-width: 40ch; margin-inline: auto; }
+.disc-setup-center label { display: grid; gap: 6px; text-align: left; font-size: 13px; margin-bottom: 18px; }
+.disc-setup-actions { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.disc-setup-symbol { color: var(--accent); }
+.disc-setup-drives { max-width: 100%; min-height: 32px; margin-bottom: 18px; }
+.disc-setup-link { margin-top: 16px; min-height: 32px; padding: 4px 8px; font: inherit; font-size: 13px; color: var(--muted); background: none; border: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.disc-setup-link:hover { color: var(--text); }
+.disc-setup-actions .btn { min-height: 38px; min-width: 110px; justify-content: center; }
+.setup-disc { width: 168px; height: 168px; }
+.setup-disc-body { fill: #2b3040; }
+.setup-disc-ring { fill: none; stroke: #cfeaff; }
+.setup-disc-hub { fill: #474d5e; }
+.setup-disc-hole { fill: var(--panel); }
+
+.disc-profiles { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-size: 13px; }
+.disc-profiles > p { margin: 0; color: var(--muted); }
+.disc-profile { border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.disc-profile > button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 36px; padding: 4px 0; font: inherit; color: var(--text); text-align: left; background: none; border: 0; cursor: pointer; }
+.disc-profile-editor { display: grid; gap: 8px; padding: 6px 0 4px; }
+.disc-profile-editor > label, .disc-profile-editor details label:not(.checkbox-row) { display: grid; grid-template-columns: 110px 1fr; align-items: center; gap: 10px; }
+.disc-profile-editor details { display: grid; }
+.disc-profile-editor details label { margin: 8px 0; }
+.disc-profile-editor summary { cursor: pointer; padding: 4px 0; }
+.disc-profile-editor p { margin: 0; }
+.disc-profile-number { display: flex; align-items: center; gap: 10px; }
+.disc-profile-number input[type=range] { flex: 1; accent-color: var(--accent); }
+.disc-profile-number input[type=number] { width: 84px !important; }
+.disc-profile-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.disc-picker-first { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--accent); border-radius: var(--radius-card); background: var(--accent-soft); font-size: 13.5px; }
+.disc-picker-first > span { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.disc-picker-first small { font-size: 12.5px; }
+.disc-picker { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 12px; font-size: 13px; }
+.disc-picker select { min-width: 0; min-height: 32px; }
+.disc-picker small { grid-column: 1 / -1; }

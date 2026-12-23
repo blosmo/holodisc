@@ -71,6 +71,31 @@ public enum CD {
         }
     }
 
+    // Same deterministic relief positions and bytes as balanceCdSector in cd.ts.
+    static func balanceSector(lba: Int, into sector: UnsafeMutableBufferPointer<UInt8>) {
+        precondition(sector.count == BD.bytesPerSector && (0..<sectorsPerLayer).contains(lba))
+        for i in stride(from: 0, to: sector.count, by: 8) {
+            var h = UInt32(lba * 256 + i / 8 + 1) &* 0x9E37_79B9
+            h = (h ^ (h >> 16)) &* 0x85EB_CA6B
+            h ^= h >> 13
+            sector[i + Int(h & 7)] = UInt8(h >> 24)
+        }
+    }
+
+    /// Sectors kept plain when a profile asks for it: whole 64 KiB clusters near a radius of 39 mm.
+    static let plainRing = 112_000..<121_024
+
+    /// Repeatable pseudo-random data for one cluster. Same bytes as `plainRingCluster` in cd.ts.
+    static func plainRingCluster(lba: Int, into block: UnsafeMutableBufferPointer<UInt8>) {
+        var x = UInt32(truncatingIfNeeded: lba) ^ 0x9E37_79B9
+        for i in block.indices {
+            x ^= x << 13
+            x ^= x >> 17
+            x ^= x << 5
+            block[i] = UInt8(x >> 24)
+        }
+    }
+
     static func contrast(frame: Int, level: UInt8) -> UInt8 {
         var hash = UInt32(truncatingIfNeeded: frame) &* 0x9E37_79B9
         hash ^= hash >> 16
@@ -87,13 +112,31 @@ public enum CD {
         nominalCalibration.clusters(toRadius: radius)
     }
 
+    public enum Encoding: Sendable { case original, balancedV1 }
+
     public struct Calibration: Sendable {
+        public let encoding: Encoding
         private let b: Double
         public let sectorTrackLengthMm: Double
         public let recorderPhase: Int
+        /// The measured track of the person's disc. Nil keeps the nominal spiral.
+        let spiral: FittedSpiral?
+        var plainRing = false
+
+        /// A measured disc always uses the balanced symbols.
+        init(spiral: FittedSpiral, plainRing: Bool) {
+            precondition(spiral.fit.format == .cdr700)
+            encoding = .balancedV1
+            b = CD.trackPitchUm / 1000 / (2 * Double.pi)
+            sectorTrackLengthMm = spiral.fit.sectorLengthMm
+            recorderPhase = 0
+            self.spiral = spiral
+            self.plainRing = plainRing
+        }
 
         public init(trackPitchUm: Double = CD.trackPitchUm, sectorTrackLengthMm: Double? = nil,
-                    recorderPhase: Int = 0) {
+                    recorderPhase: Int = 0, encoding: Encoding = .original) {
+            self.encoding = encoding
             let b = trackPitchUm / 1000 / (2 * Double.pi)
             precondition(b.isFinite && b > 0, "CD track pitch must be finite and positive")
             // Without a measured sector length, fit the data band at the calibrated pitch.
@@ -104,13 +147,19 @@ public enum CD {
             self.b = b
             self.sectorTrackLengthMm = length
             self.recorderPhase = recorderPhase
+            spiral = nil
         }
 
+        var startRadiusMm: Double { spiral?.fit.inner ?? CD.innerRadiusMm }
+        var maximumClusters: Int { spiral?.maximumClusters ?? CD.clustersPerLayer }
+
         func radius(afterClusters clusters: Int) -> Double {
-            point(arc: Double(clusters * BD.sectorsPerCluster) * sectorTrackLengthMm).radius
+            if let spiral { return spiral.radius(afterClusters: clusters) }
+            return point(arc: Double(clusters * BD.sectorsPerCluster) * sectorTrackLengthMm).radius
         }
 
         func clusters(toRadius radius: Double) -> Int {
+            if let spiral { return spiral.clusters(toRadius: radius) }
             let arc = (radius * radius - innerRadiusMm * innerRadiusMm) / (2 * b)
             return max(0, Int(ceil(arc / (Double(BD.sectorsPerCluster) * sectorTrackLengthMm))))
         }
@@ -121,6 +170,13 @@ public enum CD {
             return (radius, -2 * arc / (radius + innerRadiusMm))
         }
 
+        func position(frame: Int, shear: Double, hint: inout Int) -> (radius: Double, theta: Double) {
+            guard let spiral else { return position(frame: frame, shear: shear) }
+            let (radius, theta) = spiral.locate(sector: (Double(frame) + 0.5) / Double(framesPerSector), hint: &hint)
+            return (radius, theta - (radius - 40) / 40 * shear)
+        }
+
+        /// The nominal spiral. A measured disc goes through `position(frame:shear:hint:)`.
         func position(frame: Int, shear: Double) -> (radius: Double, theta: Double) {
             let arc = (Double(frame) + 0.5) * (sectorTrackLengthMm / Double(framesPerSector))
             let (radius, theta) = point(arc: arc)
@@ -137,6 +193,18 @@ struct CDEtchingPlan: Sendable {
     let covered: ClosedRange<Double>
     let directPhysical: Bool
     let calibration: CD.Calibration
+    /// Clusters that hold artwork. Nil draws the artwork everywhere, as images without a profile do.
+    let artwork: Range<Int>?
+
+    init(field: HologramField, calibration: CD.Calibration, covered: ClosedRange<Double>, directPhysical: Bool,
+         shear: Double = 0, artwork: Range<Int>? = nil) {
+        self.field = field
+        self.calibration = calibration
+        self.covered = covered
+        self.directPhysical = directPhysical
+        self.shear = shear
+        self.artwork = artwork
+    }
 
     init(writer: HybridISOWriter) {
         field = writer.field
@@ -145,15 +213,30 @@ struct CDEtchingPlan: Sendable {
         calibration = writer.cdCalibration
         covered = writer.plan.radialMap.coveredRadiusMm
         directPhysical = writer.plan.usesDirectPhysicalRadius
+        artwork = writer.cdCalibration.spiral == nil ? nil : writer.plan.radialMap.hologramRange
     }
 
     func render(cluster: Int, mask: UInt32, into output: UnsafeMutablePointer<UInt8>) {
         guard mask != 0 else { return }
         let lba = cluster * BD.sectorsPerCluster
+        let drawn = artwork?.contains(cluster) ?? true
+        if calibration.plainRing, drawn, CD.plainRing.contains(lba) {
+            var plain = [UInt8](repeating: 0, count: BD.payloadBytesPerCluster)
+            plain.withUnsafeMutableBufferPointer { CD.plainRingCluster(lba: lba, into: $0) }
+            plain.withUnsafeBufferPointer { source in
+                for sector in 0..<BD.sectorsPerCluster where mask & (1 << UInt32(sector)) != 0 {
+                    let offset = sector * BD.bytesPerSector
+                    output.advanced(by: offset).update(from: source.baseAddress! + offset, count: BD.bytesPerSector)
+                }
+            }
+            return
+        }
+        var hint = 0
         let first = lba * CD.framesPerSector
         let count = BD.sectorsPerCluster * CD.framesPerSector + CD.lookaheadFrames
-        let target = (first..<(first + count)).map { frame in
-            let (r, theta) = calibration.position(frame: frame, shear: shear)
+        let target = (first..<(first + count)).map { frame -> UInt8 in
+            guard drawn else { return CD.contrast(frame: frame, level: 0) }
+            let (r, theta) = calibration.position(frame: frame, shear: shear, hint: &hint)
             let fraction = (r - covered.lowerBound) / (covered.upperBound - covered.lowerBound)
             let radius = directPhysical ? r : field.rMinMm + fraction * (field.rMaxMm - field.rMinMm)
             let brightness = field.sample(radiusMm: radius, thetaRad: theta).brightness
@@ -165,6 +248,9 @@ struct CDEtchingPlan: Sendable {
                                                      count: BD.bytesPerSector)
             CD.writePayload(lba: lba + sector, recorderPhase: calibration.recorderPhase, into: payload) { frame, _ in
                 target[frame - first]
+            }
+            if calibration.encoding == .balancedV1 {
+                CD.balanceSector(lba: lba + sector, into: payload)
             }
         }
     }

@@ -152,7 +152,7 @@ final class MultiAgentReviewStudio {
     private(set) var anaglyphPreviewImage: NSImage?
     private(set) var agentStates: [ReviewAgentKind: AgentRunState] = [:]
     private(set) var consensus: CouncilConsensus?
-    private(set) var lastRunProjectTitle: String?
+    private(set) var lastRunProject: DiscProject?
     var error: String?
 
     @ObservationIgnored private var reviewTask: Task<Void, Never>?
@@ -227,7 +227,8 @@ final class MultiAgentReviewStudio {
             return
         }
 
-        let projectSnapshot = model.project
+        let reviewingPrint = model.reviewPrintProject != nil
+        let projectSnapshot = model.reviewPrintProject ?? model.project
         let fieldSnapshot = model.field
         let focus = focusNote.trimmingCharacters(in: .whitespacesAndNewlines)
         let priorDir = reviewPack?.directoryURL
@@ -242,7 +243,7 @@ final class MultiAgentReviewStudio {
         isRenderingPack = true
         isRunning = true
         consensus = nil
-        lastRunProjectTitle = projectSnapshot.title
+        lastRunProject = projectSnapshot
         agentStates = [:]
         for r in reviewers { agentStates[r] = .running }
 
@@ -257,7 +258,9 @@ final class MultiAgentReviewStudio {
                 let pack = try await Task.detached(priority: .userInitiated) { () throws -> HologramReviewPack in
                     if let priorDir { try? FileManager.default.removeItem(at: priorDir) }
                     let highResField: HologramField
-                    if fieldSnapshot.radialBins >= 160 && fieldSnapshot.angularBins >= 768 {
+                    if reviewingPrint {
+                        highResField = AnimationComposer.compose(projectSnapshot, options: .burn(projectSnapshot.discFormat))
+                    } else if fieldSnapshot.radialBins >= 160 && fieldSnapshot.angularBins >= 768 {
                         highResField = fieldSnapshot
                     } else {
                         highResField = MultiviewProjector.project(
@@ -319,6 +322,7 @@ final class MultiAgentReviewStudio {
 
     func clearResults() {
         cancel()
+        lastRunProject = nil
         if let dir = reviewPack?.directoryURL {
             try? FileManager.default.removeItem(at: dir)
         }

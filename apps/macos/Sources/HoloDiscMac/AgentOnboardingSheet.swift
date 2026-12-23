@@ -346,19 +346,23 @@ struct FirstDiscSheet: View {
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
-            Text("Welcome to HoloDisc").font(.title2.bold())
-            Text("Check your drive and disc before your first burn, or start designing without a drive.")
+            Text(DiscSetupCopy.welcomeTitle).font(.title2.bold())
+            Text(DiscSetupCopy.welcome)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
-                Button("Start designing") { finish(false) }.keyboardShortcut(.cancelAction)
-                Button("Check my setup") { finish(true) }.keyboardShortcut(.defaultAction)
+                Button(DiscSetupCopy.setUpMyDiscs) { finish(true) }
+                Button(DiscSetupCopy.startDesigning) { finish(false) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.accent)
+                    .keyboardShortcut(.defaultAction)
             }
             .controlSize(.large)
         }
         .padding(32)
         .frame(width: 446)
         .interactiveDismissDisabled()
+        .onExitCommand { finish(false) }
     }
 }

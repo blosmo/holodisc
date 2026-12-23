@@ -2,7 +2,7 @@ import { statSync } from "node:fs";
 import sharp from "sharp";
 import { inspectDrivePhoto } from "../core/optical/photo";
 
-export async function readDrivePhoto(path: string) {
+export async function squarePhoto(path: string) {
   const file = statSync(path);
   if (!file.isFile() || file.size > 64 * 1024 ** 2) throw new Error("Expected a photo up to 64 MiB");
   const decoder = sharp(path, { limitInputPixels: 64_000_000, failOn: "warning" });
@@ -16,5 +16,10 @@ export async function readDrivePhoto(path: string) {
     .greyscale()
     .raw({ depth: "uchar" })
     .toBuffer({ resolveWithObject: true });
+  return { data, info };
+}
+
+export async function readDrivePhoto(path: string) {
+  const { data, info } = await squarePhoto(path);
   return inspectDrivePhoto(data, info.width, info.height);
 }

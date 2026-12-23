@@ -76,32 +76,52 @@ function New-SigningConfig([string]$Directory, [string]$SignTool, [string]$Libra
     return $config
 }
 
+function Get-SigningCommand {
+    foreach ($key in 'WINDOWS_SIGNING_ENDPOINT','WINDOWS_SIGNING_ACCOUNT','WINDOWS_SIGNING_PROFILE','WINDOWS_SIGNING_PUBLISHER') {
+        if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) {
+            throw "Missing $key. Refusing to produce unsigned release files."
+        }
+    }
+    if ($env:WINDOWS_SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
+        throw 'Invalid Microsoft Artifact Signing regional endpoint.'
+    }
+    $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+    $tool = Get-ChildItem "$sdk/10.*/x64/signtool.exe" |
+        Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
+    if (!$tool) { throw 'Windows SDK x64 SignTool is required.' }
+    $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
+    $archive = Join-Path $dir.FullName 'client.zip'
+    Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg' -OutFile $archive
+    if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a') {
+        throw 'Artifact Signing client checksum mismatch.'
+    }
+    Expand-Archive $archive -DestinationPath $dir.FullName
+    $library = Get-Item (Join-Path $dir.FullName 'bin/x64/Azure.CodeSigning.Dlib.dll')
+    $signTool = $tool.FullName
+    return New-SigningConfig $dir.FullName $signTool $library.FullName
+}
+
+function Sign-Nightly([IO.FileInfo]$File) {
+    # Only the reviewed portable executable from Nightly run 50501183423.
+    $expected = '791bbd9c4de5e08ff97c55dac20f097ba6c40c5784bea46246899dcf9473e8a2'
+    if ((Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash -ne $expected) {
+        throw 'Unexpected HoloDisc Nightly executable.'
+    }
+    $config = Get-Content -LiteralPath (Get-SigningCommand) -Raw | ConvertFrom-Json
+    $command = $config.bundle.windows.signCommand
+    $arguments = $command.args -replace '^%1$', $File.FullName
+    & $command.cmd @arguments
+    if ($LASTEXITCODE -ne 0) { throw 'Nightly signing failed.' }
+    Test-ReleaseFile $File $command.cmd
+}
+
 function Build-Installers {
     $options = @('tauri','build','--bundles','msi,nsis')
     $signTool = ''
     if (!$UnsignedTest) {
-        foreach ($key in 'WINDOWS_SIGNING_ENDPOINT','WINDOWS_SIGNING_ACCOUNT','WINDOWS_SIGNING_PROFILE','WINDOWS_SIGNING_PUBLISHER') {
-            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($key))) {
-                throw "Missing $key. Refusing to produce unsigned release files."
-            }
-        }
-        if ($env:WINDOWS_SIGNING_ENDPOINT -notmatch '^https://[a-z0-9-]+\.codesigning\.azure\.net/?$') {
-            throw 'Invalid Microsoft Artifact Signing regional endpoint.'
-        }
-        $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
-        $tool = Get-ChildItem "$sdk/10.*/x64/signtool.exe" |
-            Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
-        if (!$tool) { throw 'Windows SDK x64 SignTool is required.' }
-        $dir = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid().ToString()))
-        $archive = Join-Path $dir.FullName 'client.zip'
-        Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/microsoft.artifactsigning.client/1.0.151/microsoft.artifactsigning.client.1.0.151.nupkg' -OutFile $archive
-        if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne '35375a4bc4e1102da729fc3d8d9925f774c3baae6b8b7ff6398d948ca9ab0d8a') {
-            throw 'Artifact Signing client checksum mismatch.'
-        }
-        Expand-Archive $archive -DestinationPath $dir.FullName
-        $library = Get-Item (Join-Path $dir.FullName 'bin/x64/Azure.CodeSigning.Dlib.dll')
-        $signTool = $tool.FullName
-        $options += @('--config', (New-SigningConfig $dir.FullName $signTool $library.FullName))
+        $configPath = Get-SigningCommand
+        $signTool = (Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json).bundle.windows.signCommand.cmd
+        $options += @('--config', $configPath)
     }
     & npx @options
     if ($LASTEXITCODE -ne 0) { throw "Tauri build failed ($LASTEXITCODE)" }

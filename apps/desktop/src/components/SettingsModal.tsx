@@ -1,6 +1,9 @@
+import { appVersion } from "../lib/appVersion";
 import { BurnHistory } from "./BurnHistory";
 import { compatibilityUrl, discAdvice } from "../lib/burnReport";
 import { useEffect, useState } from "react";
+import type { DiscProfile } from "@holodisc/optical/discProfiles";
+import { DiscProfiles } from "./DiscProfiles";
 import { UpdateSettings, type UpdateState } from "./AppUpdates";
 import type { DiscFormat } from "@holodisc/optical/dvd";
 import { openExternalUrl, type BurnSpeed, type HostPlatformInfo } from "../tauriBridge";
@@ -92,6 +95,7 @@ export interface DrivePrefs {
 
 export interface SettingsModalProps {
   updates: UpdateState;
+  onSetupDiscs?: (again?: DiscProfile) => void;
   open: boolean;
   defaultFormat: DiscFormat;
   defaultSpeed: BurnSpeed;
@@ -356,6 +360,7 @@ const SETTINGS_TABS: ReadonlyArray<{
 
 export function SettingsModal({
   updates,
+  onSetupDiscs,
   open,
   defaultFormat,
   defaultSpeed,
@@ -696,6 +701,7 @@ export function SettingsModal({
           <div className="settings-body" style={{ flex: 1, minHeight: 0 }}>
             {activeTab === "opticalDrive" && (
               <>
+                {onSetupDiscs && <DiscProfiles onSetup={onSetupDiscs} />}
                 <div className="settings-group">
                   <h3>Optical Drive &amp; Burn Defaults</h3>
                   <div
@@ -1364,7 +1370,7 @@ export function SettingsModal({
                     <div className="brand-mark-hole" />
                   </div>
                   <div className="about-meta">
-                    <strong>HoloDisc v{updates.controller.installation?.version ?? "2.2.7"}</strong>
+                    <strong>HoloDisc v{updates.controller.installation?.version ?? appVersion}</strong>
                     <span>Made by Cosmo Scharf · Apache-2.0 Open Source · Local-First</span>
                     {hostPlatform && (
                       <span>

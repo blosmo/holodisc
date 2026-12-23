@@ -3,7 +3,7 @@ import { stagingBytes, storageIssue } from "./burnPreflight";
 import type { DiscFormat } from "@holodisc/optical/dvd";
 import type { BurnProgress, BurnSpeed, DiscProbe, OpticalDrive } from "../tauriBridge";
 import { edgeCorrection, profileKey, readProfile, snapshotDriveProfiles, type DriveProfile } from "./driveProfiles";
-import { composeBurnField, imageForSubmission, planStudioImage, type StudioImage } from "./studioBurn";
+import { composeBurnField, planStudioImage, type StudioImage } from "./studioBurn";
 
 export interface PrintQueueControls {
   jobs: readonly { id: string; title: string; format: DiscFormat; driveName: string; isVirtual: boolean; speed: BurnSpeed }[];
@@ -16,7 +16,7 @@ export interface PrintQueueControls {
   canPrint: boolean;
   canAuto: boolean;
   autoHint?: string;
-  add: (speed?: BurnSpeed, profile?: DriveProfile) => boolean;
+  add: (settings?: QueueSettings) => boolean;
   remove: (id: string) => void;
   printNext: () => void;
   setAuto: (enabled: boolean) => void;
@@ -49,6 +49,13 @@ const profiles = { bdr: [0x41], dvdr: [0x11, 0x1b], cdr700: [0x09, 0x0a] };
 const capacity = { bdr: 13_000_000, dvdr: 2_400_000, cdr700: 360_000 };
 const medium = { bdr: "BD-R", dvdr: "DVD-R or DVD+R", cdr700: "CD-R or CD-RW" };
 
+// Manual, saved and suggested choices are independent of the selected speed.
+// Photo trials are restricted to a single direct print.
+export type QueueSettings = {
+  speed: BurnSpeed;
+  calibration: { kind: "automatic" | "manual" } | { kind: "saved" | "suggested"; profile: DriveProfile };
+};
+
 export type PrintJob = Pick<StudioImage, "doc" | "clusters" | "dvdFrame" | "mediaFiles" | "diskMixtapeFiles" | "mediaPosition"> & {
   id: string;
   title: string;
@@ -62,10 +69,16 @@ export type PrintJob = Pick<StudioImage, "doc" | "clusters" | "dvdFrame" | "medi
   profiles?: ReadonlyMap<string, DriveProfile>;
   blocks: number;
   hasArtwork: boolean;
-  savedAtQueue?: boolean;
+  calibration: QueueSettings["calibration"]["kind"];
+  savedAtQueue?: DriveProfile;
+  originalDoc?: StudioImage["doc"];
   copying: boolean;
   token?: string;
 };
+
+// Only the current attempt may hold a composed field. Discarding the fuse
+// also discards its resolved image, even when the next blank has the same MID.
+export type PrintAttempt = Readonly<PrintJob & { image: StudioImage }>;
 
 function speeds(format: DiscFormat, speed: BurnSpeed, drive: OpticalDrive, probe: DiscProbe | null) {
   const match = probe?.detectedFormat === format ? probe : null;
@@ -74,47 +87,53 @@ function speeds(format: DiscFormat, speed: BurnSpeed, drive: OpticalDrive, probe
 }
 
 export function printJob(id: string, image: StudioImage, drive: OpticalDrive, probe: DiscProbe | null,
-  defaultSpeed: BurnSpeed, ejectAfter: boolean, sheetSpeed?: BurnSpeed, sheetProfile?: DriveProfile): PrintJob {
+  defaultSpeed: BurnSpeed, ejectAfter: boolean, settings?: QueueSettings): PrintJob {
   // Document history is immutable, including artwork buffers. Keep that identity for tile completion.
   // Never retain an image, composed field or native stream in the queue.
   const { doc, clusters, dvdFrame, mediaFiles, diskMixtapeFiles, mediaPosition } = image;
-  const speed = sheetSpeed ?? effectiveWriteSpeed(defaultSpeed, speeds(doc.format, defaultSpeed, drive, probe));
+  const speed = settings?.speed ?? effectiveWriteSpeed(defaultSpeed, speeds(doc.format, defaultSpeed, drive, probe));
   const key = doc.format === "bdr" ? profileKey(drive, probe, speed) : null;
-  let profile = sheetProfile;
+  const choice = settings?.calibration ?? { kind: "automatic" };
+  let profile = "profile" in choice ? choice.profile : undefined;
+  if (profile?.photoTrial) throw new Error("Check the print before saving.");
   let saved = null;
   if (key) {
     try { saved = readProfile(localStorage, key, doc.mediaPreset); } catch { /* Auto rechecks storage. */ }
   }
-  // The sheet can explicitly opt out of a saved calibration.
-  if (!sheetSpeed && key) {
+  if (choice.kind === "automatic" && key) {
     profile = saved ?? edgeCorrection(key, doc, doc.span === "full" && doc.renderStyle === "stereoParallax3D") ?? undefined;
   }
   return {
     id, doc, title: doc.title || "HOLODISC", format: doc.format, clusters, dvdFrame, mediaPosition,
     mediaFiles: mediaFiles.map(file => ({ ...file })), diskMixtapeFiles: diskMixtapeFiles.map(file => ({ ...file })),
     speed, ejectAfter, profile: profile && { ...profile },
-    profiles: !key && !drive.isVirtual && speed !== "max" && doc.format === "bdr"
+    profiles: choice.kind === "automatic" && !key && !drive.isVirtual && speed !== "max" && doc.format === "bdr"
       ? snapshotDriveProfiles(drive, speed, doc.mediaPreset) : undefined,
     drive: { ...drive }, driveName: drive.displayName, isVirtual: drive.isVirtual,
-    hasArtwork: image.hasArtwork, savedAtQueue: !!saved,
+    hasArtwork: image.hasArtwork, calibration: choice.kind, savedAtQueue: saved ?? undefined,
     blocks: Math.ceil(image.plan.totalBytes / 2048), copying: diskMixtapeFiles.length > 0,
   };
 }
 
-function applyQueuedProfile(job: PrintJob, probe: DiscProbe | null) {
-  if (job.profile || !job.profiles) return job;
+function resolveJob(job: PrintJob, probe: DiscProbe | null): PrintJob {
+  if (!job.profiles || job.calibration !== "automatic") return job;
   const key = profileKey(job.drive, probe, job.speed);
   if (!key) return job;
   const profile = job.profiles.get(key) ?? edgeCorrection(key, job.doc,
-    job.doc.span === "full" && job.doc.renderStyle === "stereoParallax3D");
+    job.doc.span === "full" && job.doc.renderStyle === "stereoParallax3D") ?? undefined;
   return profile ? { ...job, profile } : job;
 }
 
-export function queuedImage(job: PrintJob) {
+export function preparePrintAttempt(job: PrintJob): PrintAttempt {
+  const profile = job.profile && Object.freeze({ ...job.profile });
   const { doc, dvdFrame, clusters, mediaFiles, diskMixtapeFiles, mediaPosition } = job;
-  const image = planStudioImage({ doc, dvdFrame, clusters, mediaFiles, diskMixtapeFiles, mediaPosition,
-    field: composeBurnField(doc, dvdFrame) });
-  return imageForSubmission(doc, image, false, job.profile);
+  if (doc.format !== job.format) throw new Error("Check the project before adding it.");
+  const effective = profile ? { ...doc, mediaPreset: profile.mediaPreset,
+    spiralShearTrimDeg: profile.spiralShearTrimDeg } : doc;
+  const image = planStudioImage({ doc: effective, dvdFrame, clusters, mediaFiles, diskMixtapeFiles,
+    mediaPosition, field: composeBurnField(effective, dvdFrame) });
+  return Object.freeze({ ...job, profile, image: Object.freeze(image), blocks: Math.ceil(image.plan.totalBytes / 2048),
+    hasArtwork: job.hasArtwork && image.hasArtwork });
 }
 
 export function identifiedDrive(drive: OpticalDrive, format: DiscFormat) {
@@ -168,8 +187,11 @@ export function autoPause(job: PrintJob, probe: DiscProbe): string | null {
   try {
     const raw = localStorage.getItem(key);
     const saved = readProfile({ getItem: () => raw }, key, job.doc.mediaPreset);
-    if ((raw !== null && !saved) || !!saved !== !!(job.savedAtQueue || job.profiles?.has(key)) ||
-        (saved && (saved.mediaPreset !== matched || saved.spiralShearTrimDeg !== job.profile?.spiralShearTrimDeg)))
+    const captured = job.savedAtQueue ?? job.profiles?.get(key);
+    if ((raw !== null && !saved) || !!saved !== !!captured || (job.calibration === "saved" && !saved) ||
+        (saved && (saved.key !== captured?.key || saved.mediaPreset !== captured.mediaPreset || saved.mediaPreset !== matched ||
+          saved.spiralShearTrimDeg !== captured.spiralShearTrimDeg ||
+          saved.spiralShearTrimDeg !== job.profile?.spiralShearTrimDeg)))
       return calibrationPause;
   } catch { return calibrationPause; }
   return null;
@@ -180,7 +202,7 @@ type QueueIO = {
   selected: () => OpticalDrive | undefined;
   available: () => boolean;
   inspect: (id: string) => Promise<{ drive?: OpticalDrive; probe: DiscProbe | null }>;
-  submit: (job: PrintJob, probe: DiscProbe | null) => Promise<BurnProgress | undefined>;
+  submit: (job: PrintAttempt, probe: DiscProbe | null) => Promise<BurnProgress | undefined>;
   release: (token: string) => void;
   changed: () => void;
 };
@@ -195,7 +217,7 @@ export class PrintQueue {
   status = "";
   checking = false;
   private generation = 0;
-  private fuse?: { started: number; last: number; wall: number; signature: string };
+  private fuse?: { started: number; last: number; wall: number; signature: string; attempt: PrintAttempt };
   private used = new Map<string, Pick<DiscProbe, "profile" | "mediaId">>();
   private readonly io: QueueIO;
 
@@ -286,9 +308,10 @@ export class PrintQueue {
         this.reset("Check the drive and try again.");
         return;
       }
-      const spaceError = storageIssue(required, free);
-      if (spaceError) return this.arm(false, spaceError);
-      const signature = probe && JSON.stringify([probe.profile, probe.mediaId, probe.bdPolarity, probe.freeBlocks, probe.capacityBlocks]);
+      const resolved = this.fuse?.attempt ?? resolveJob(job, probe);
+      const signature = probe && JSON.stringify([job.id, job.drive.id, job.drive.vendor, job.drive.product,
+        job.drive.revision, job.speed, job.doc.mediaPreset, job.doc.spiralShearTrimDeg, job.calibration,
+        job.profile, resolved.profile, probe.profile, probe.mediaId, probe.bdPolarity, probe.freeBlocks, probe.capacityBlocks]);
       if (!job.drive.isVirtual) {
         if (probe && (probe.vendor !== job.drive.vendor || probe.product !== job.drive.product || probe.revision !== job.drive.revision)) {
           this.arm(false, "Check the selected drive.");
@@ -298,11 +321,15 @@ export class PrintQueue {
             (probe.profile === 0 && probe.warning?.includes("0x0000")))) {
           this.used.delete(job.drive.id);
         }
+        if (this.fuse && this.fuse.signature !== signature) {
+          this.arm(false, "The disc changed.");
+          return;
+        }
         if (!manual && probe?.isBlank && probe.detectedFormat === job.format && (probe.ready || probe.bdPolarity === "lth")) {
-          const paused = autoPause(applyQueuedProfile(job, probe), probe);
+          const paused = autoPause(resolved, probe);
           if (paused) return this.arm(false, probe.bdPolarity === "lth" ? "Auto paused. Use a single-layer 25 GB HTL BD-R." : paused);
         }
-        if (!probe || !signature || !blankForJob(job, probe)) {
+        if (!probe || !signature || !blankForJob(resolved, probe)) {
           const message = probe?.warning || `Insert a matching blank ${medium[job.format]}.`;
           if (this.fuse) this.arm(false, message);
           else this.reset(message);
@@ -316,24 +343,28 @@ export class PrintQueue {
           this.reset("Remove the printed disc and insert a new blank.");
           return;
         }
-        if (!manual) {
-          if (this.fuse && this.fuse.signature !== signature) {
-            this.arm(false, "The disc changed.");
-            return;
-          }
-          if (!this.fuse) {
-            this.fuse = { started: now, last: now, wall: Date.now(), signature };
-            this.countdown = fuseMs / 1000;
-            this.status = "";
-            this.io.changed();
-            return;
-          }
-          if (began - this.fuse.started < fuseMs) return;
+      }
+      const attempt = this.fuse?.attempt ?? preparePrintAttempt(resolved);
+      const spaceError = storageIssue(stagingBytes(attempt.format, attempt.drive.isVirtual,
+        !!attempt.mediaFiles.length, attempt.image.plan.totalBytes), free);
+      if (spaceError) return this.arm(false, spaceError);
+      if (attempt.image.emptyDvd || (!attempt.drive.isVirtual && (!probe || !blankForJob(attempt, probe) || attempt.image.emptyArtwork)))
+        return this.arm(false, "Check the drive and try again.");
+      if (!manual) {
+        if (!signature) return this.arm(false, "Check the drive and try again.");
+        if (!this.fuse) {
+          const started = performance.now();
+          this.fuse = { started, last: started, wall: Date.now(), signature, attempt };
+          this.countdown = fuseMs / 1000;
+          this.status = "";
+          this.io.changed();
+          return;
         }
+        if (began - this.fuse.started < fuseMs) return;
       }
       this.activeId = job.id;
       this.reset();
-      const result = await this.io.submit(applyQueuedProfile(job, probe), probe);
+      const result = await this.io.submit(attempt, probe);
       if (result?.stage !== "completed" || !!result.isVirtual !== job.drive.isVirtual) {
         this.arm(false, result?.message || "Print stopped.");
         return;

@@ -80,12 +80,13 @@ APP_BUNDLE="$DIST_DIR/HoloDisc.app"
 APP_BINARY="$APP_BUNDLE/Contents/MacOS/HoloDisc"
 BUNDLE_ID="org.holodisc.studio"
 if [ "$NIGHTLY" = 1 ]; then
+  HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.1}"
   BUNDLE_ID="org.holodisc.studio.nightly"
   APP_BUNDLE="$DIST_DIR/HoloDisc Nightly.app"
   APP_BINARY="$APP_BUNDLE/Contents/MacOS/HoloDisc Nightly"
   SWIFTPM_ARCH_ARGS+=(--scratch-path "$ROOT_DIR/.build/nightly" -Xswiftc -DHOLODISC_NIGHTLY)
 fi
-HOLODISC_VERSION="${HOLODISC_VERSION:-2.2.7}"
+HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.0}"
 WORK_DIR="$(mktemp -d /tmp/holodisc-mac-build.XXXXXX)"
 cleanup() { rm -rf "$WORK_DIR"; }
 trap cleanup EXIT
@@ -354,6 +355,7 @@ else
   mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/PlugIns"
   cp "$ROOT_DIR/Sources/HoloDiscCore/Resources/DrivePhoto.js" "$APP_BUNDLE/Contents/Resources/"
   cp "$ROOT_DIR/Sources/HoloDiscCore/Resources/DriveTest.js" "$APP_BUNDLE/Contents/Resources/"
+  cp "$ROOT_DIR/Sources/HoloDiscCore/Resources/DiscTiming.js" "$APP_BUNDLE/Contents/Resources/"
   cp -R "$ROOT_DIR/Sources/HoloDiscCore/Resources/StarterMeshes" "$APP_BUNDLE/Contents/Resources/"
   cp "$BIN_DIR/HoloDiscMac" "$APP_BINARY"
   chmod +x "$APP_BINARY"
@@ -389,7 +391,7 @@ with open(sys.argv[1], "wb") as f:
         "CFBundlePackageType": "XPC!",
         "CFBundleShortVersionString": sys.argv[3],
         "CFBundleSupportedPlatforms": ["MacOSX"],
-        "CFBundleVersion": "10",
+        "CFBundleVersion": "11",
         "LSMinimumSystemVersion": "27.3",
         "NSExtension": {
             "NSExtensionPointIdentifier": "com.apple.widgetkit-extension",
@@ -416,7 +418,7 @@ PLIST
     mkdir -p "$APP_BUNDLE/Contents/Resources/AppIcons"
     cp "$APP_ICONS_SRC"/*.png "$APP_BUNDLE/Contents/Resources/AppIcons/"
   fi
-  if [ -d "$ICON_COMPOSER_SRC" ] && command -v actool >/dev/null 2>&1; then
+  if [ "$NIGHTLY" = 0 ] && [ -d "$ICON_COMPOSER_SRC" ] && command -v actool >/dev/null 2>&1; then
     cp -R "$ICON_COMPOSER_SRC" "$WORK_DIR/HoloDisc.icon"
     actool "$WORK_DIR/HoloDisc.icon" \
       --compile "$APP_BUNDLE/Contents/Resources" \
@@ -431,6 +433,10 @@ PLIST
       --platform macosx >/dev/null
   fi
   DEFAULT_ICON_PNG="$APP_ICONS_SRC/cat-scan.png"
+  if [ "$NIGHTLY" = 1 ]; then
+    DEFAULT_ICON_PNG="$ROOT_DIR/Design/AppIcons/nightly.png"
+    cp "$DEFAULT_ICON_PNG" "$APP_BUNDLE/Contents/Resources/AppIcons/nightly.png"
+  fi
   if [ -f "$DEFAULT_ICON_PNG" ] || [ ! -d "$ICON_COMPOSER_SRC" ]; then
     if [ ! -f "$DEFAULT_ICON_PNG" ]; then
       swift "$ROOT_DIR/script/make_icon.swift" "$WORK_DIR/icon_1024.png"
@@ -459,7 +465,7 @@ info = {
     "CFBundleIconName": "HoloDisc",
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": sys.argv[3],
-    "CFBundleVersion": "10",
+    "CFBundleVersion": "11",
     "LSMinimumSystemVersion": "14.0",
     "LSApplicationCategoryType": "public.app-category.graphics-design",
     "NSPrincipalClass": "NSApplication",
@@ -489,6 +495,7 @@ if sys.argv[5] == "1":
     info["NSSupportsLiveActivities"] = True
     info["NSSupportsLiveActivitiesFrequentUpdates"] = True
 if sys.argv[2] == "org.holodisc.studio.nightly":
+    info.pop("CFBundleIconName", None)  # Use the Nightly ICNS, without an asset catalog.
     for key in ("CFBundleName", "CFBundleDisplayName", "CFBundleExecutable"):
         info[key] = "HoloDisc Nightly"
     for key in ("CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"):
@@ -524,7 +531,7 @@ PY
     if [ "$HAS_LIVE_ACTIVITY" = 1 ]; then
       codesign "${SIGN_FLAGS[@]}" --entitlements "$WORK_DIR/live-activity.entitlements" "$EXT_BUNDLE"
     fi
-    codesign "${SIGN_FLAGS[@]}" "${APP_EXTRA_FLAGS[@]}" "$APP_BUNDLE"
+    codesign "${SIGN_FLAGS[@]}" ${APP_EXTRA_FLAGS[@]+"${APP_EXTRA_FLAGS[@]}"} "$APP_BUNDLE"
   fi
   codesign --verify --deep --strict "$APP_BUNDLE"
   echo "✓ $APP_BUNDLE (SwiftPM)"

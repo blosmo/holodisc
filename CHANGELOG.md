@@ -2,6 +2,19 @@
 
 All notable changes to HoloDisc are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.3.0] - 2026-12-23
+
+- **Set up your discs** — Put in a CD and HoloDisc shows one button for the next step. A blank CD becomes a test disc. A finished CD gets measured. HoloDisc saves the result as a pack and uses it for every burn from that pack, including the print queue and exported ISO files.
+- Change a pack at any time in Settings, under **Disc packs**. Adjust it, measure again, export it or import one from somebody else.
+- **CD** — A picture goes on a CD as the picture itself, flat and across the whole disc. Black stays dark.
+- **CD** — CDs burn at the top speed your drive offers. On the drive we tested, 24× finished and 16× lost its USB connection. On that drive HoloDisc also leaves a thin plain ring, which may help. You can turn it off.
+- **DVD** — Choose your exact product from the list. HoloDisc uses its track measurements and a pattern with more contrast. We’ve seen this work on one DVD test disc. HoloDisc can’t measure DVDs in the drive yet.
+- **DVD and Blu-ray** — A logo or label with a closed outer ring no longer becomes a solid shape. The space inside letters and frames stays open. A round disc label covers the whole disc.
+- **Print queue** — Each job keeps the settings you approved, even if you change the project.
+- **Full parallax discs** — HoloDisc shows where to place the light before and after the burn.
+- Starter templates and saved discs show in four columns on Home.
+- We measured one brand of CD on one drive. Results on yours can differ. Look at a finished disc before you burn a whole pack.
+
 ## [2.2.7] - 2026-12-17
 
 - **Windows** — The MSI installer now accepts the default HoloDisc folder if Windows Installer returns no drive check result. Custom folders still have to pass the check.

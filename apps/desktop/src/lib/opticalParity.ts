@@ -713,7 +713,7 @@ export function baseStudioDocument(overrides: Partial<StudioDocument> = {}): Stu
  * the test disc must never inherit the current design, its animation or tile wall.
  */
 export function createCalibrationDocument(
-  { format, mediaPreset, spiralShearTrimDeg }: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg">,
+  { format, mediaPreset, spiralShearTrimDeg, dvdCalibration, dvdContrast }: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast">,
 ): StudioDocument {
   if (format === "cdr700") return { ...createCdCalibrationDocument(), spiralShearTrimDeg };
 
@@ -731,6 +731,7 @@ export function createCalibrationDocument(
   }
   return baseStudioDocument({
     title: "CALIBRATION", format,
+    ...(format === "dvdr" ? { dvdCalibration, dvdContrast } : {}),
     mediaPreset: format === "dvdr" ? "dvdR47" : mediaPreset,
     spiralShearTrimDeg, smartTrimOuterBlank: false,
     renderStyle: "crispHologram", views: 1, span: "quickRing",

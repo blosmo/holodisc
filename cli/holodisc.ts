@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import { auditCd, cdAuditCommand } from "./cdAudit";
+import { measureStock } from "./measureStock";
+import { identity, profile, savedFit, trialFit } from "./stockProfile";
+import { stockLookup } from "../cli/stockLookup";
 /**
  * HoloDisc CLI — `npx tsx src/cli/holodisc.ts <spectrum|calibrate|encode>`.
  */
@@ -9,9 +13,10 @@ import {
   CD_EFFECT_LABEL,
   cdClustersToRadius,
 } from "../core/optical/cd";
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
+import { writeFileSync, closeSync, openSync, readdirSync, readFileSync, readSync, statSync, writeSync } from "node:fs";
 import { writeSolid } from "./solid";
 import { diagnoseImage } from "./diagnose";
+import { mediaStocks, stockFit } from "../core/optical/mediaStock";
 import { matchMediaId, parseStock } from "../core/optical/bdStock";
 import { basename, join, resolve } from "node:path";
 import { analyzeBytePattern, parseHexBytes } from "../core/optical/channel";
@@ -77,7 +82,7 @@ function spectrum(flags: Flags): void {
 
 async function writeIso(options: IsoBuildOptions, out: string): Promise<{ bytes: number; ms: number }> {
   const t0 = performance.now();
-  const fd = openSync(out, options.contrastRings ? "wx" : "w");
+  const fd = openSync(out, options.contrastRings || options.format==="cdr700" ? "wx" : "w");
   let bytes = 0;
   try {
     for await (const chunk of generateIsoClustersAsync(options, new Uint8Array(PAYLOAD_BYTES_PER_CLUSTER))) {
@@ -192,11 +197,54 @@ function parseFormat(flags: Flags): DiscFormat {
 }
 
 function stockOptions(flags: Flags, format: DiscFormat) {
-  if (flags.stock !== undefined && format !== "bdr") throw new Error("--stock requires BD-R");
+  if(flags.writer!==undefined && (format!=="cdr700" || (!flags.trial && flags.stock!=="auto")))
+    throw Error("Select a CD-R trial or saved stock to use --writer");
+  if(flags["cd-encoding"]!==undefined && (format!=="cdr700" || flags["cd-encoding"]!=="balanced-v1" ||
+    flags.trial || flags.stock==="auto"))
+    throw Error("Use --cd-encoding balanced-v1 on a CD without a saved profile or trial");
+  // Legacy trial files keep their original byte placement. New CD-R CLI
+  // images use the screened encoder. Direct SDK callers still opt in.
+  const encoding = flags.writer || flags["cd-encoding"] ||
+    (format==="cdr700" && str(flags,"format","").toLowerCase()!=="cd-rw" && !flags.trial && flags.stock!=="auto")
+    ? "balanced-v1" as const : undefined;
   if (flags.shear === true || flags.stock === true) throw new Error("Missing shear or stock value");
   const spiralShearTrimDeg = Number(str(flags, "shear", "0"));
   if (!Number.isFinite(spiralShearTrimDeg)) throw new Error("Invalid shear");
+  if(flags.writer && spiralShearTrimDeg!==0)
+    throw Error("Use a corrected trial instead of a separate shear override");
+  const name = str(flags, "stock", "standard");
+  if (flags.trial !== undefined && (typeof flags.trial !== "string" || !flags.trial.trim() || flags.stock !== undefined))
+    throw Error("Choose a trial file or a stock");
+  if (flags.trial || name === "auto" || format !== "bdr" || Object.hasOwn(mediaStocks, name)) {
+    if (!flags.trial && name === "standard")
+      return format === "cdr700" ? {cdCalibration:{encoding},spiralShearTrimDeg} : {spiralShearTrimDeg};
+    const fit = typeof flags.trial === "string" ? trialFit(identity({ ...flags, detect: !flags.kind }),flags.trial)
+      : name === "auto" ? savedFit(identity({ ...flags, detect: !flags.kind })) : stockFit(name, format);
+    if (!fit) throw Error("No confirmed profile for this batch, drive, firmware and speed");
+    const raw = str(flags, "format", "bdr").toLowerCase();
+    const kind = format === "cdr700" ? (raw === "cd-rw" ? "CD-RW" : "CD-R")
+      : format === "dvdr" ? (raw === "dvd+r" ? "DVD+R" : "DVD-R") : "BD-R";
+    if (fit.kind !== kind) throw Error("Stock requires " + fit.kind + ". Unsupported formats are lookup only.");
+    if (format === "bdr") return { fittedBdStock: fit, spiralShearTrimDeg };
+    return format === "cdr700" ? { cdCalibration: { stock: fit, encoding }, spiralShearTrimDeg }
+      : { dvdStock: fit, spiralShearTrimDeg };
+  }
   return { bdStock: parseStock(str(flags, "stock", "standard")), spiralShearTrimDeg };
+}
+
+function screenCd(flags:Flags,options:IsoBuildOptions,out:string){
+  if(options.format!=="cdr700")return true;
+  const report=auditCd(out);
+  console.log(JSON.stringify(report));
+  if(!report.passed && options.cdCalibration?.encoding) throw Error("CD screening flagged the ISO. Inspect the reported sectors before recording.");
+  if(!report.passed) console.warn("Legacy CD image flagged. Do not record before review.");
+  if(flags.writer && flags.trial){
+    const trial=JSON.parse(readFileSync(String(flags.trial),"utf8"));
+    if(JSON.stringify(options.cdCalibration?.stock)!==JSON.stringify(trial.fit)) throw Error("Trial changed");
+    writeFileSync(out+".trial.json",JSON.stringify({sha256:report.sha256,key:trial.key,fit:trial.fit}),
+      {flag:"wx",mode:0o600});
+  }
+  return report.passed && !flags.writer;
 }
 
 async function calibrate(flags: Flags): Promise<void> {
@@ -208,13 +256,14 @@ async function calibrate(flags: Flags): Promise<void> {
     ? (format === "cdr700" ? CD_CLUSTERS : format === "dvdr" ? FULL_DVD_CLUSTERS : FULL_DISC_CLUSTERS)
     : int(flags, "clusters", format === "cdr700" ? cdClustersToRadius(45) : 64);
   const out = resolve(str(flags, "out", format === "dvdr" ? "holodisc-dvdr-calibration.iso" : "holodisc-calibration.iso"));
-  const options: IsoBuildOptions = { mode: "calibration", format, clusters, contrastRings: flags.rings === true, ...stockOptions(flags, format) };
+  const options: IsoBuildOptions = { mode: "calibration", format, clusters, volumeId: typeof flags.volume==="string" ? flags.volume : undefined, contrastRings: flags.rings === true, ...stockOptions(flags, format) };
   const plan = planIso(options);
   const { bytes, ms } = await writeIso(options, out);
   if (format === "bdr" && plan.coveredRadiusMm[1] - plan.coveredRadiusMm[0] < 1)
     console.warn("This band is under 1 mm wide. Use calibrate --rings for a visible-width contrast test.");
   if (format === "cdr700") {
-    console.log(`${CD_CALIBRATION_SPOKE} · ${CD_EFFECT_LABEL} → ${out}`);
+    const label = str(flags,"format","").toLowerCase()==="cd-rw" ? CD_CALIBRATION_SPOKE : "CD-R Calibration Spoke";
+    console.log(`${label} · ${CD_EFFECT_LABEL} → ${out}`);
     console.log(`  ${CD_EFFECT_DESCRIPTION}`);
   } else {
     console.log(`HoloDisc calibration disc (${format === "dvdr" ? "DVD-R 4.7 GB" : "BD-R 25 GB"}) → ${out}`);
@@ -228,7 +277,7 @@ async function calibrate(flags: Flags): Promise<void> {
     );
   }
   verifyIso(out);
-  printBurn(out, str(flags, "drive", "/dev/sr0"), format);
+  if (screenCd(flags,options,out)) printBurn(out, str(flags, "drive", "/dev/sr0"), format);
 }
 
 async function encode(flags: Flags): Promise<void> {
@@ -270,10 +319,20 @@ async function encode(flags: Flags): Promise<void> {
   console.log(`  Cluster = ${PAYLOAD_BYTES_PER_CLUSTER} B payload; design radius compressed onto the ${media.length ? "hologram" : "covered"} band`);
   printBands(plan);
   verifyIso(out, plan.metadataClusters);
-  printBurn(out, str(flags, "drive", "/dev/sr0"), format);
+  if (screenCd(flags,iso,out)) printBurn(out, str(flags, "drive", "/dev/sr0"), format);
 }
 
 const HELP = `HoloDisc — BD-R and DVD-R holograms, CD-R and CD-RW 2D Reflective Etching
+  cd-audit --input FILE.iso [--control] [--readback FILE.iso]
+  calibrate --format cdr700 --cd-encoding balanced-v1 --out NEW.iso
+  profile/encode/calibrate with CD-R trial or auto: --writer mac-iokit-tao|windows-imapi2
+  Save a writer profile with --input TRIAL --image ISO --verified --visible --save
+  measure --recorded-data --drive DEVICE --media cd|dvd|bd --blocks N --out NEW_DIRECTORY
+    macOS CD only. Use diskN for a closed reference data CD. The helper unmounts it.
+  profile --detect --hub CODE --speed X [--stock NAME | --timing FILE | --photo CD_PROBE_1.jpg]
+    [--trace POINTS.json] [--trial NEW_FILE | --input FILE --verified --visible --save] [--export FILE]
+  encode --format FORMAT --stock auto --hub CODE --speed X --out image.iso
+  stocks [--detect | --kind CD-R --media-id 97:26.66 [--blocks 359844]] [--hub CODE]
 
 Usage:
   holodisc drive-test --stock cmcmagBA5 [--verify-shear DEG] (--plan | --out test.iso)
@@ -291,17 +350,30 @@ Usage:
 
   BD-R stock: standard (default), cmcmagBA5, verbatimHTL, verbatimMKM, ritekHTL,
     verbatIMeBX6A031 (MK-BX6A031 S-0824 only) or measured inner_mm,outer_mm.
+  Use stocks for measured profiles. Select the matching format explicitly.
+  CD-R examples: cmc1579, cmc1744. DVD-R example: tyg03. Fitted DVD and BD profiles require encode.
+  DVD±RW and BD-RE are lookup only.
   calibrate --rings writes a 2 GiB test ISO. It does not write a disc.
   --media is repeatable: a file mounts at the disc root, a folder keeps its name
   (--media ./BDMV --media ./CERTIFICATE → /BDMV/…, /CERTIFICATE/…). Without
   --clusters / --full-disc the image auto-fits metadata + media + a ≥128 MiB
   hologram band. --full-disc writes 381 856 clusters (25 GB BD-R) or 71 722
   paired clusters (4.7 GB DVD-R with --format dvdr). CD-R uses 11 245 clusters.
-  With --format cdr700, calibrate writes the CD-RW Calibration Spoke.
+  With --format cdr700, calibrate creates a CD-R spoke image. Use --format cd-rw for CD-RW.
 `;
 
 async function main(): Promise<void> {
   const { command, flags } = parseArgs(process.argv.slice(2));
+  if (command === "cd-audit") return cdAuditCommand(flags);
+  if (command === "measure") return measureStock(flags);
+  if (command === "profile") {
+    console.log(JSON.stringify(await profile(flags), null, 2));
+    return;
+  }
+  if (command === "stocks") {
+    console.log(JSON.stringify(stockLookup(flags), null, 2));
+    return;
+  }
   if (command === "drive-test" || command === "full-parallax") {
     const { driveTestImage, experimentalBA5 } = await import("./opticalImages");
     if (command === "drive-test") driveTestImage(flags);

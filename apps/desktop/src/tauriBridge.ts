@@ -74,6 +74,12 @@ export interface DiscProbe {
 export type BurnSpeed = "x2" | "x4" | "x6" | "x8" | "max";
 
 export interface BurnProgress {
+  evidence?: {
+    cacheFlushed: boolean;
+    finalDiscStatus: number | null;
+    requiredSamples: number;
+    verifiedSamples: number;
+  };
   historyId?: string | null;
   /** In-memory receipt if local storage was full when the drive finished. */
   unsavedReport?: string;
@@ -315,7 +321,7 @@ export async function probeDrive(driveId: string): Promise<DiscProbe> {
       maxWriteSpeedKbs: isCd ? 4234 : isDvd ? 11080 : 26970,
       maxWriteSpeedX: isCd ? 24 : isDvd ? 8 : 6,
       capacityBlocks: isCd ? 359840 : isDvd ? 2295104 : 12219392,
-      mediaId: isDvd || isCd ? null : "CMCMAG BA5",
+      mediaId: isCd ? "97:26.66" : isDvd ? "TYG03" : "CMCMAG BA5",
       trackStartLba: 0,
       nwaValid: true,
       nextWritableAddress: 0,
@@ -327,6 +333,21 @@ export async function probeDrive(driveId: string): Promise<DiscProbe> {
   }
   return driveRead<DiscProbe>("probe_drive", { driveId });
 }
+
+/** A burned disc in the drive, as disc setup needs it. */
+export interface FinishedDisc {
+  format: "cdr700" | "dvdr";
+  kind: string;
+  mediaId: string | null;
+  readable: number;
+  capacity: number;
+  drive: string;
+}
+
+export const inspectFinishedDisc = (driveId: string) => driveRead<FinishedDisc>("inspect_finished_disc", { driveId });
+/** Completion times in ms. A null marks a failed read. */
+export const timeDiscReads = (driveId: string, lbas: number[], kbps?: number) =>
+  driveRead<(number | null)[]>("time_disc_reads", { driveId, lbas, kbps });
 
 export async function ejectDrive(driveId: string): Promise<void> {
   if (!isTauriRuntime()) return;
@@ -452,8 +473,7 @@ export function opticalImageInfo(tag: OpticalImageTag): {
         viewing: "Center a 532 nm point light 530 mm above the disc." };
     if (tag !== "HD_FP_EXPERIMENT") throw new Error("Unsupported full parallax image.");
     return { ...base, label: "Full parallax · 23.31 GiB", clusters: 381856,
-      viewing: import.meta.env.MODE === "nightly"
-        ? "Place a 532 nm point light 530 mm above the disc, 60 mm to the right of center." : undefined };
+      viewing: "Place a 532 nm point light 530 mm above the disc, 60 mm to the right of center." };
   }
   // Native code retains the complete tag for a second check on the open ISO.
   const [stock, check, extra] = tag.split("#");
@@ -565,6 +585,10 @@ export interface HologramStreamSpec {
   rCov1Mm: number;
   usesDirectPhysicalRadius?: boolean;
   cdCalibration?: import("@holodisc/optical/cd").CdCalibration;
+  dvdCalibration?: import("@holodisc/optical/dvd").DvdCalibration;
+  dvdContrast?: boolean;
+  dvdStock?: import("@holodisc/optical/mediaStock").SpiralFit;
+  dvdEncoding?: "balanced-v1";
   carrierBytes: number[];
   fillerBytes: number[];
   fieldU8: number[];

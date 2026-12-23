@@ -82,7 +82,7 @@ impl ScsiResult {
 }
 
 pub trait MmcTransport: Send {
-    fn verify_bdr_after_close(&self) -> bool { false }
+    fn verify_after_close(&self) -> bool { false }
     fn execute(
         &mut self,
         cdb: &[u8],

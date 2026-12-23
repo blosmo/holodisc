@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
+import { discLibrary } from "@holodisc/optical/discProfiles";
 import { mediaFromBytes } from "@holodisc/optical/isoWriter";
-import { buildNativeStreamSpec, composeBurnField, imageForSubmission, planSpokesImage, planStudioImage } from "./studioBurn";
+import { applyPrintOverrides, printClusters, buildNativeStreamSpec, composeBurnField, imageForSubmission, planSpokesImage, planStudioImage } from "./studioBurn";
 import { documentHistory, newHistory } from "./documentHistory";
 import { createCalibrationDocument } from "./opticalParity";
 import { composeStudioField, composeStudioFramePreviewField, createDocumentFromTemplate, createShapeLayer } from "./studioEngine";
@@ -214,4 +215,83 @@ test("preflight rejects a dark static field for each medium but distinguishes in
     assert.equal(filesOnly.emptyArtwork, false);
     assert.equal(filesOnly.hasArtwork, false);
   }
+});
+
+test("DVD spokes and native stream retain only the selected DVD settings", async () => {
+  const dvdCalibration = { innerRadiusMm: 24.053927, trackPitchUm: 0.74240473 };
+  const image = planSpokesImage({ format: "dvdr", mediaPreset: "dvdR47", spiralShearTrimDeg: 0, dvdCalibration, dvdContrast: true });
+  const spec = await buildNativeStreamSpec(image);
+  assert.deepEqual(spec.dvdCalibration, dvdCalibration);
+  assert.equal(spec.rCov0Mm, dvdCalibration.innerRadiusMm);
+  assert.equal(spec.dvdContrast, true);
+});
+
+test("temporary print settings leave history intact and explicit apply creates one undoable edit", () => {
+  const doc = createDocumentFromTemplate("starter");
+  const initial = newHistory(doc);
+  const overrides = { span: "quickRing", format: "dvdr", mediaPreset: "dvdR47",
+    smartTrimOuterBlank: true, spiralShearTrimDeg: -11 } as const;
+  const draft = applyPrintOverrides(doc, overrides);
+  assert.equal(printClusters(draft, composeBurnField(draft)), 9000);
+  assert.equal(initial.doc.format, "bdr");
+  assert.equal(initial.undoStack.length, 0);
+  assert.equal(applyPrintOverrides(doc, {}), doc);
+  const applied = documentHistory(initial, { type: "edit", edit: prev => applyPrintOverrides(prev, overrides) });
+  assert.deepEqual(applied.doc, draft);
+  assert.equal(applied.undoStack.length, 1);
+  assert.equal(documentHistory(applied, { type: "undo" }).doc, doc);
+});
+
+/** Half white, half black: the left side of the picture is bright. */
+const flatPicture = (width: number, height: number, more = {}) => createShapeLayer("star", {
+  kind: "design2D", modelId: undefined, fillMode: "cover", coverZoom: 1, coverOffsetXMm: 0, coverOffsetYMm: 0,
+  rotationDeg: 0, angleDeg: 90, imageWidth: width, imageHeight: height, imageAlpha: new Uint8Array(width * height).fill(255),
+  imageLuma: Uint8Array.from({ length: width * height }, (_, i) => i % width < width / 2 ? 255 : 0), ...more,
+});
+const cdProject = (layer: ReturnType<typeof flatPicture>) => ({
+  ...createDocumentFromTemplate("starter"), title: "PICTURE", layers: [layer], format: "cdr700" as const, mediaPreset: "cdR700" as const,
+  span: "full" as const, smartTrimOuterBlank: false,
+});
+
+test("a flat picture on a CD keeps black dark, its shape and its size", () => {
+  const at = (layer: ReturnType<typeof flatPicture>, xMm: number, yMm: number, format: "cdr700" | "bdr" = "cdr700") => {
+    const f = composeStudioField({ ...cdProject(layer), format }, { radialBins: 340, angularBins: 1440 });
+    const ri = Math.floor((Math.hypot(xMm, yMm) - f.rMinMm) / (f.rMaxMm - f.rMinMm) * 340);
+    const ai = Math.floor((Math.atan2(yMm, xMm) / (2 * Math.PI) + 1) % 1 * 1440);
+    return f.field[ri * 1440 + ai];
+  };
+  const square = flatPicture(64, 64);
+  assert.equal(at(square, -30, 5), 1);
+  assert.equal(at(square, 30, 5), 0);
+  // Relief on a Blu-ray keeps its floor.
+  assert.ok(at(square, 30, 5, "bdr") > 0.2);
+  // Zoom makes the picture bigger, as on the Mac. At 0.5 the left edge is at -29 mm.
+  const half = flatPicture(64, 64, { coverZoom: 0.5 });
+  assert.equal(at(half, -28, 5), 1);
+  assert.equal(at(half, -31, 5), 0);
+  // The short side of a 2:1 picture fills 116 mm x zoom, so this one is 116 mm wide and 58 mm high.
+  const wide = flatPicture(128, 64, { coverZoom: 0.5 });
+  assert.equal(at(wide, -50, 5), 1);
+  assert.equal(at(wide, -5, 40), 0);
+});
+
+test("the upper picture covers the lower one, and its black lets the lower one through", () => {
+  const upper = flatPicture(2, 1, { imageLuma: Uint8Array.of(100, 0) }), lower = flatPicture(2, 2, { imageLuma: new Uint8Array(4).fill(255) });
+  const { field } = composeStudioField({ ...cdProject(lower), layers: [lower, upper] }, { radialBins: 16, angularBins: 360 });
+  assert.ok(Math.abs(field[8 * 360 + 180] - 100 / 255) < 1e-6);
+  assert.equal(field[8 * 360 + 10], 1);
+});
+
+test("a saved pack burns a full CD at true size and in full detail, and changes nothing else", async () => {
+  const { hub: _, ...product } = discLibrary.find((p) => p.id === "library:maxell-cd-r-700")!;
+  const doc = cdProject(flatPicture(64, 64));
+  const spec = (project: Parameters<typeof composeBurnField>[0]) => buildNativeStreamSpec(planStudioImage({
+    doc: project, field: composeBurnField(project), clusters: studioTargetClusters(project),
+    mediaFiles: [], diskMixtapeFiles: [], mediaPosition: "inner",
+  }));
+  const [saved, none, half] = [
+    await spec({ ...doc, discProfile: product }), await spec(doc), await spec({ ...doc, discProfile: product, span: "halfDisc" }),
+  ];
+  assert.deepEqual([saved, none, half].map((s) => s.usesDirectPhysicalRadius), [true, false, false]);
+  assert.deepEqual([saved.radialBins, saved.angularBins, saved.fieldU8.length], [680, 4096, 680 * 4096]);
 });

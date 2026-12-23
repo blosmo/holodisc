@@ -258,6 +258,73 @@ final class StudioModel {
         defaults?.removeObject(forKey: Self.burnHistoryKey)
     }
 
+    // MARK: Disc profiles
+
+    #if HOLODISC_NIGHTLY
+    private static let discProfilesKey = "Nightly.DiscProfiles.v1"
+    #else
+    private static let discProfilesKey = "DiscProfiles.v1"
+    #endif
+    /// The person's own packs of CDs and DVDs.
+    private(set) var discProfiles = DiscProfileStore()
+
+    /// The profile a burn or an ISO file of this format uses now. Nil keeps the old geometry.
+    func discProfile(for format: DiscFormat) -> DiscProfile? {
+        DiscProfile.Format(format).flatMap { discProfiles.active(for: $0, probe: insertedDisc) }
+    }
+
+    /// The simulated drives hold any disc, so they never rule out a profile.
+    var insertedDisc: DiscProbe? { selectedDrive.isVirtual ? nil : driveProbe }
+
+    /// Save a pack and use it for the next burn.
+    func saveDiscProfile(_ profile: DiscProfile) throws { try changeDiscProfiles { try $0.save(profile) } }
+    func updateDiscProfile(_ profile: DiscProfile) throws { try changeDiscProfiles { try $0.update(profile) } }
+    func deleteDiscProfile(_ id: String) { changeDiscProfiles { $0.delete(id) } }
+    func chooseDiscProfile(_ id: String?, for format: DiscProfile.Format) {
+        changeDiscProfiles { $0.choose(id, for: format) }
+    }
+
+    private func changeDiscProfiles(_ change: (inout DiscProfileStore) throws -> Void) rethrows {
+        try change(&discProfiles)
+        defaults?.set(discProfiles.data, forKey: Self.discProfilesKey)
+    }
+
+    /// Open while a person sets up a pack. One at a time, whichever window shows it.
+    private(set) var discSetup: DiscSetupModel?
+    /// A test burn or a measurement has the drive.
+    var isSettingUpDisc: Bool { discSetup?.isWorking == true }
+    @ObservationIgnored private var simulatesAfterSetup = false
+
+    func openDiscSetup(from host: DiscSetupModel.Host, again: DiscProfile? = nil) {
+        guard discSetup == nil, !isBurnActive else { return }
+        invalidatePrintCheck()
+        // Setup needs a real drive. Go back to the simulated one afterwards, so that a
+        // person who chose a dry run never writes a disc by accident.
+        // Without a burner nobody chose a dry run, so a burner that arrives now stays selected.
+        simulatesAfterSetup = selectedDrive.isVirtual && (Self.usesVirtualDrivesOnly || connectedDrive != nil)
+        discSetup = DiscSetupModel(studio: self, host: host, again: again)
+        if simulatesAfterSetup, let drive = connectedDrive { selectDrive(drive) }
+        else { refreshDrives(probe: true) }
+    }
+
+    func closeDiscSetup() {
+        guard let setup = discSetup, !setup.isWorking else { return }
+        discSetup = nil
+        if simulatesAfterSetup, !selectedDrive.isVirtual {
+            // The measured disc can still be on its way out. `selectDrive` would wait for that.
+            driveScan += 1
+            selectedDrive = .virtualDrive(for: printFormatOverride ?? project.discFormat)
+            probeSelectedDrive()
+        }
+        simulatesAfterSetup = false
+    }
+
+    /// For `.sheet(item:)` in the window that opened setup.
+    func discSetup(in host: DiscSetupModel.Host) -> Binding<DiscSetupModel?> {
+        Binding(get: { self.discSetup?.host == host ? self.discSetup : nil },
+                set: { if $0 == nil { self.closeDiscSetup() } })
+    }
+
     private var queue = PrintQueue()
     @ObservationIgnored private nonisolated(unsafe) var printCheck: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var filePreparation: Task<Void, Never>?
@@ -324,12 +391,22 @@ final class StudioModel {
         return defaults?.data(forKey: key) ?? Data()
     }
 
-    func enqueuePrint(useCalibration: Bool = true) {
+    func applyPrintSettings(_ settings: PrintSettings) {
+        let next = settings.applying(to: project)
+        guard next != project else { return }
+        checkpoint()
+        project = next
+        checkpoint()
+    }
+
+    func enqueuePrint(settings: PrintSettings = PrintSettings(), useCalibration: Bool = true) {
         guard canEnqueuePrint else { return }
         do {
-            let item = try PrintQueueItem(project: project, document: documentToken, drive: selectedDrive,
-                                          speed: burnSpeed, eject: autoEjectAfterBurn,
-                                          calibrationData: useCalibration ? savedDriveCalibration : nil)
+            let design = settings.applying(to: project)
+            let item = try PrintQueueItem(project: design, document: documentToken, drive: selectedDrive,
+                                          speed: writeSpeed(for: design.discFormat), eject: autoEjectAfterBurn,
+                                          calibrationData: useCalibration ? savedDriveCalibration : nil,
+                                          discProfile: discProfile(for: design.discFormat))
             queue.append(item)
             prepareQueuedFiles()
         } catch { fail(error) }
@@ -384,7 +461,8 @@ final class StudioModel {
     }
 
     private var canObservePrint: Bool {
-        printQueueVisible && !showBurnSheet && !isBurnActive && !isEjecting && !isCheckingPrint
+        // A blank for the setup test must never start a queued print.
+        printQueueVisible && !showBurnSheet && discSetup == nil && !isBurnActive && !isEjecting && !isCheckingPrint
             && monitoringConnectedDrive && printQueue.first?.matches(selectedDrive) == true
     }
 
@@ -461,7 +539,7 @@ final class StudioModel {
                 let profiles = auto ? self.savedDriveCalibration : nil
                 guard let job = self.queue.reserve(head.id, drive: target, probe: probe, auto: auto,
                                                    currentCalibration: profiles) else { return }
-                self.startBurn(overrideProject: job.project(for: probe), expectedDrive: selected, queued: job,
+                self.startBurn(expectedDrive: selected, queued: job,
                                automaticProbe: auto ? probe : nil)
                 if !self.isBurnActive { self.queue.finish(completed: false) }
             }
@@ -487,6 +565,8 @@ final class StudioModel {
     var burnSpeed: BurnSpeed = .x2
     /// Write speed the user last picked in the Burn sheet. `burnSpeed` follows it, or `.max` while the probed drive max hides it.
     var requestedBurnSpeed: BurnSpeed = .x2
+    /// Below its slowest rate a CD drive picks a speed itself. The highest one is proven.
+    func writeSpeed(for format: DiscFormat) -> BurnSpeed { format == .cdr700 ? .max : burnSpeed }
     var autoEjectAfterBurn: Bool = true {
         didSet {
             defaults?.set(autoEjectAfterBurn, forKey: Self.autoEjectAfterBurnKey)
@@ -511,18 +591,17 @@ final class StudioModel {
     @ObservationIgnored private var burnCancellation: OpticalBurner.Cancellation?
     private var burnedTileDocument: Int?
 
-    var isBurnActive: Bool { isBurning || burnTask != nil }
+    private var hasBurnJob: Bool { isBurning || burnTask != nil }
+    /// Something has the drive: a print, a drive test or disc setup.
+    var isBurnActive: Bool { hasBurnJob || isSettingUpDisc }
     var isBurnCompleted: Bool { burnProgress?.stage == .completed }
-    var hasBurnSession: Bool { isBurnActive || burnProgress != nil }
+    var hasBurnSession: Bool { hasBurnJob || burnProgress != nil }
     var canCancelBurn: Bool {
-        guard isBurnActive, !burnCancelling else { return false }
-        guard let p = burnProgress else { return true }
-        switch p.stage {
-        case .probing, .calibrating, .settingSpeed: return true
-        case .writing: return p.clustersWritten < p.totalClusters
-        default: return false
-        }
+        guard hasBurnJob, !burnCancelling else { return false }
+        return burnProgress?.canCancel != false
     }
+    /// Slows a simulated burn down to about a minute, so that a check or a screenshot can follow it.
+    static var simulatedPaceMBs = simulatesCD || ProcessInfo.processInfo.environment["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1" ? 12.0 : nil
     var displayedBurnDrive: OpticalDrive { hasBurnSession ? burnedDrive ?? selectedDrive : selectedDrive }
     var canAdvanceBurnedTile: Bool { isBurnCompleted && burnedTileDocument == documentToken }
 
@@ -534,7 +613,8 @@ final class StudioModel {
 
     var wallTiles: [TileWallTileInfo] {
         guard let grid = project.tileGrid?.normalized, grid.isActive else { return [] }
-        return TileWall.analyzeCoverage(placed: MultiviewProjector.placedMeshes(project), grid: grid)
+        return TileWall.analyzeCoverage(placed: MultiviewProjector.placedMeshes(project), pictures: FlatPicture.all(in: project),
+                                        grid: grid)
     }
 
     func updateTileGrid(_ mutate: (inout TileGridConfig) -> Void) {
@@ -595,10 +675,17 @@ final class StudioModel {
     var errorMessage: String?
     // Share the sheet so queue checks stay suspended and a trial can pass directly to Burn Disc.
     var showingDriveCalibration = false
+    var printFormatOverride: DiscFormat?
     var showBurnSheet = false {
         didSet {
             if showBurnSheet { invalidatePrintCheck() }
-            else { showingDriveCalibration = false; guideFirstDisc = false }
+            else {
+                showingDriveCalibration = false
+                guideFirstDisc = false
+                let restoreVirtual = printFormatOverride != nil && selectedDrive.isVirtual
+                printFormatOverride = nil
+                if restoreVirtual { selectDrive(.virtualDrive(for: project.discFormat)) }
+            }
         }
     }
 
@@ -657,7 +744,10 @@ final class StudioModel {
     var columnVisibility: NavigationSplitViewVisibility = .all
     var exportProgress: Double?
     var inspectorTab: InspectorPanelTab = .inspector
-    var showReviewCouncilPopover = false
+    private(set) var reviewPrintProject: DiscProject?
+    var showReviewCouncilPopover = false {
+        didSet { if !showReviewCouncilPopover { reviewPrintProject = nil } }
+    }
     var settingsCategory: SettingsCategory = .agents
     var focusAgentInputToken = 0
     var focusCurvedTextToken = 0
@@ -707,6 +797,7 @@ final class StudioModel {
         session = ProjectSession(store: store)
         self.defaults = defaults
         self.burnHistory = BurnHistory(data: defaults?.data(forKey: Self.burnHistoryKey))
+        discProfiles = DiscProfileStore(data: defaults?.data(forKey: Self.discProfilesKey))
         if let defaults, defaults.object(forKey: Self.autoEjectAfterBurnKey) != nil {
             autoEjectAfterBurn = defaults.bool(forKey: Self.autoEjectAfterBurnKey)
         }
@@ -1279,12 +1370,13 @@ final class StudioModel {
             }
         }
 
+        let options = MultiviewProjector.Options.preview(snapshot, discProfile: discProfile(for: snapshot.discFormat))
         refineFieldTask?.cancel()
         refineFieldTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(debounce ? 140 : 90))
             guard !Task.isCancelled, let self else { return }
             let result = await Task.detached(priority: .userInitiated) { () -> (HologramField, [TriangleMesh], Double?) in
-                let field = AnimationComposer.compose(snapshot, placed: placed, options: MultiviewProjector.Options())
+                let field = AnimationComposer.compose(snapshot, placed: placed, options: options)
                 let frames = snapshot.animation.mode == .static3D ? []
                     : AnimationComposer.frameProjects(snapshot).map { MultiviewProjector.previewGeometry($0) }
                 return (field, frames, field.activeOuterRadiusMm())
@@ -1302,20 +1394,21 @@ final class StudioModel {
     }
 
     /// Full-resolution field for the current project (computes it now when
-    /// only a draft is on hand). With `burnMaster`, renders the 320 × 1536
+    /// only a draft is on hand). With `burnMaster`, renders the
     /// master field used for export and burn.
     @discardableResult
     func ensureFullResField(burnMaster: Bool = false) async -> HologramField {
         let snapshot = project
+        let discProfile = self.discProfile(for: snapshot.discFormat)
         if burnMaster {
             return await Task.detached(priority: .userInitiated) {
                 let placed = MultiviewProjector.placedMeshes(snapshot)
-                return AnimationComposer.compose(snapshot, placed: placed, options: .burnMaster)
+                return AnimationComposer.compose(snapshot, placed: placed, options: .burn(snapshot.discFormat, discProfile: discProfile))
             }.value
         }
         if !isFieldDraft, fullFieldSnapshot == snapshot, !field.brightness.isEmpty { return field }
         let (full, outer) = await Task.detached(priority: .userInitiated) {
-            let f = AnimationComposer.compose(snapshot, options: MultiviewProjector.Options())
+            let f = AnimationComposer.compose(snapshot, options: .preview(snapshot, discProfile: discProfile))
             return (f, f.activeOuterRadiusMm())
         }.value
         if project == snapshot {
@@ -1437,9 +1530,9 @@ final class StudioModel {
         )
     }
 
-    func add(_ layer: DiscLayer) {
+    func add(_ layer: DiscLayer, isDiscArtwork: Bool = false) {
         checkpoint()
-        let fitted = project.fittingParallax(layer)
+        let fitted = project.fittingImport(layer, isDiscArtwork: isDiscArtwork)
         project.layers.append(fitted)
         selection = layer.id
         mode = .design
@@ -1570,6 +1663,12 @@ final class StudioModel {
         fullFieldSnapshot?.spiralShearTrimDeg = trim
     }
 
+    /// After disc setup, a design that nobody has touched takes the disc type of the new pack.
+    func useDiscType(of profile: DiscProfile) {
+        guard session.isUntouched, !canUndo, project.discFormat != profile.format.discFormat else { return }
+        setMediaPreset(profile.format == .cd ? .cdR700 : .dvdR47)
+    }
+
     /// Update and persist per-spindle spiral straightness calibration for the active media preset.
     func setSpiralShearTrimDeg(_ deg: Double) {
         let clamped = deg.isFinite ? min(45.0, max(-45.0, deg.rounded())) : 0.0
@@ -1597,9 +1696,8 @@ final class StudioModel {
         status = "Opened \(preview.title)" + departure.note
     }
 
-    func previewCalibrationSpokes() {
-        // A saved correction belongs to the selected drive at burn time.
-        openPreview(project.calibrationProject())
+    func previewCalibrationSpokes(for snapshot: DiscProject? = nil) {
+        openPreview((snapshot ?? project).calibrationProject())
     }
 
     func previewRotating3DShowcase(preset: BluRayMediaPreset? = nil, shearTrimDeg: Double? = nil) {
@@ -1809,9 +1907,9 @@ final class StudioModel {
         showFirstDiscSheet = true
     }
 
-    func finishFirstDiscSetup(checkDrive: Bool) {
+    func finishFirstDiscSetup(setUpDiscs: Bool) {
         defaults?.set(true, forKey: Self.onboardingCompletedKey)
-        guideFirstDisc = checkDrive
+        guideFirstDisc = setUpDiscs
         showFirstDiscSheet = false
         // Resume the current document. Never replace a project or start a write.
         showHome = false
@@ -2237,15 +2335,18 @@ final class StudioModel {
     func importDesign(_ url: URL) {
         let name = url.deletingPathExtension().lastPathComponent
         let token = documentToken
+        guard !project.discFormat.keepsPicturesFlat else { return importFlatPicture(url, name: name) }
         status = "Cutting out & extruding \(url.lastPathComponent)…"
         Task {
             do {
-                let (cutout, extrudedMesh): (SubjectCutoutResult, TriangleMesh?) = try await Task.detached {
+                let (cutout, place, extrudedMesh) = try await Task.detached {
                     let c = try SubjectCutoutEngine.cutOut(url: url, maxDimension: 768)
+                    let place = SubjectCutoutEngine.placement(for: c)
                     let m: TriangleMesh? = (c.recommendedMode == .extrude3D)
-                        ? try SubjectCutoutEngine.extrudeSilhouetteMesh(c, thickness: 0.30, bevel: 0, resolution: 128)
+                        ? try SubjectCutoutEngine.extrudeSilhouetteMesh(c, thickness: 0.30, bevel: 0, resolution: place.resolution,
+                                                                       alphaThreshold: place.alphaThreshold)
                         : nil
-                    return (c, m)
+                    return (c, place, m)
                 }.value
                 guard documentToken == token else { return }
                 if let extrudedMesh {
@@ -2255,20 +2356,39 @@ final class StudioModel {
                         radiusMm: 41,
                         angleDeg: 90,
                         scale: 14,
-                        yaw3DDeg: -18,
-                        pitch3DDeg: 12,
+                        yaw3DDeg: place.yaw3DDeg,
+                        pitch3DDeg: place.pitch3DDeg,
                         depthScale: 1.0,
                         zOffsetMm: 0.0
                     )
                     layer.fillMode = .cover
-                    layer.coverZoom = 0.72
-                    add(layer)
+                    layer.coverZoom = place.coverZoom
+                    add(layer, isDiscArtwork: place.isDiscArtwork)
                     status = "Cut out (\(cutout.backend.rawValue)) & extruded \(url.lastPathComponent) · \(extrudedMesh.triangleCount) tris"
                 } else {
                     add(DiscLayer(name: name, content: .design2D(cutout.designBitmap, ReliefSettings()), radiusMm: 41,
                                   angleDeg: nextAngle, scale: 12, depthScale: 1))
                     status = "Cut out (\(cutout.backend.rawValue)) & embossed \(url.lastPathComponent) · \(cutout.width)×\(cutout.height) px"
                 }
+            } catch {
+                guard documentToken == token else { return }
+                fail(error)
+            }
+        }
+    }
+
+    /// The whole picture as it is: no cutout and no extrusion.
+    private func importFlatPicture(_ url: URL, name: String) {
+        let token = documentToken
+        status = "Reading \(url.lastPathComponent)…"
+        Task {
+            do {
+                let bitmap = try await Task.detached {
+                    try DesignReliefImporter.loadBitmap(url, maxDimension: DiscLayer.flatPictureMaxDimension)
+                }.value
+                guard documentToken == token else { return }
+                add(.flatPicture(name: name, bitmap: bitmap))
+                status = "Imported \(url.lastPathComponent) · \(bitmap.width)×\(bitmap.height) px"
             } catch {
                 guard documentToken == token else { return }
                 fail(error)
@@ -2690,7 +2810,8 @@ final class StudioModel {
         focusAgentInputToken &+= 1
     }
 
-    func openReviewPanel() {
+    func openReviewPanel(for snapshot: DiscProject? = nil) {
+        reviewPrintProject = snapshot
         if !showInspector {
             Self.runMotion(.easeOut(duration: 0.18)) { showInspector = true }
         }
@@ -2760,31 +2881,42 @@ final class StudioModel {
     // MARK: Export
 
     func makeWriter(field: HologramField? = nil) throws -> HybridISOWriter {
-        try HybridISOWriter(project: project, field: field ?? self.field)
+        try Self.writer(project, field: field ?? self.field, discProfile: discProfile(for: project.discFormat))
     }
 
-    func exportISO() {
+    /// No profile must give the same bytes as before profiles existed.
+    private nonisolated static func writer(_ project: DiscProject, field: HologramField,
+                                           discProfile: DiscProfile?) throws -> HybridISOWriter {
+        guard let discProfile else { return try HybridISOWriter(project: project, field: field) }
+        return try HybridISOWriter(project: project, field: field, discProfile: discProfile)
+    }
+
+    func exportISO(for snapshot: DiscProject? = nil) {
+        let snapshot = snapshot ?? project
         let panel = NSSavePanel()
         panel.allowedContentTypes = [UTType(filenameExtension: "iso") ?? .data]
-        panel.nameFieldStringValue = "\(project.title.lowercased())-\(project.discClusters)c.iso"
+        panel.nameFieldStringValue = "\(snapshot.title.lowercased())-\(snapshot.discClusters(discProfile: discProfile(for: snapshot.discFormat)))c.iso"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        exportISO(to: url)
+        exportISO(to: url, snapshot: snapshot)
     }
 
-    func exportISO(to url: URL) {
+    func exportISO(to url: URL, snapshot: DiscProject? = nil) {
+        let snapshot = snapshot ?? project
         guard exportTask == nil else { return }
+        let discProfile = self.discProfile(for: snapshot.discFormat)
         exportProgress = 0
         status = "Writing \(url.lastPathComponent)…"
         exportTask = Task { [weak self] in
             guard let self else { return }
             defer { self.exportTask = nil }
             self.status = "Building master hologram field…"
-            let snapshot = self.project
-            let masterField = await self.ensureFullResField(burnMaster: true)
+            let masterField = await Task.detached(priority: .userInitiated) {
+                AnimationComposer.compose(snapshot, options: .burn(snapshot.discFormat, discProfile: discProfile))
+            }.value
             guard !Task.isCancelled else { self.exportProgress = nil; return }
             self.status = "Writing \(url.lastPathComponent)…"
             let writer: HybridISOWriter
-            do { writer = try HybridISOWriter(project: snapshot, field: masterField) } catch {
+            do { writer = try Self.writer(snapshot, field: masterField, discProfile: discProfile) } catch {
                 self.exportProgress = nil
                 return self.fail(error)
             }
@@ -2832,9 +2964,21 @@ final class StudioModel {
 
     // The UI test modes exercise real app code with virtual devices only.
     // Do not probe a connected USB burner when running a download check.
-    private nonisolated static func discoverDrives() -> [OpticalDrive] {
+    nonisolated static let usesVirtualDrivesOnly: Bool = {
         let env = ProcessInfo.processInfo.environment
-        if env["HOLODISC_E2E_FLOW"] == "1" || env["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1" {
+        return simulatesCD || env["HOLODISC_E2E_FLOW"] == "1" || env["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1"
+            || CommandLine.arguments.contains("--snapshot-qa")
+            || CommandLine.arguments.contains("--snapshot-disc-setup")
+            || CommandLine.arguments.contains("--snapshot-home")
+    }()
+
+    /// `HOLODISC_SIMULATED_CD=1` acts like one attached drive with a blank CD, for a recording of the
+    /// first launch without hardware. The app then sees no physical drive.
+    nonisolated static let simulatesCD = ProcessInfo.processInfo.environment["HOLODISC_SIMULATED_CD"] == "1"
+
+    private nonisolated static func discoverDrives() -> [OpticalDrive] {
+        if simulatesCD { return [.virtualCDDryRun] }
+        if usesVirtualDrivesOnly {
             return [.virtualCDDryRun, .virtualDVDDryRun, .virtualDryRun]
         }
         return OpticalBurner.availableDrives()
@@ -2865,8 +3009,11 @@ final class StudioModel {
         let changed = Self.signature(found) != Self.signature(drives)
         drives = found
         let previous = selectedDrive
-        selectedDrive = .selection(in: found, previous: hasDriveSelection ? previous : nil, format: project.discFormat)
+        selectedDrive = Self.simulatesCD ? .virtualCDDryRun
+            : .selection(in: found, previous: hasDriveSelection ? previous : nil, format: printFormatOverride ?? project.discFormat)
         hasDriveSelection = true
+        // Disc setup waits for a new disc to settle. Start counting as soon as it appears.
+        burner.noticed(selectedDrive)
         if autoPrint, !canAutoPrint { autoPrint = false }
         if forceProbe || selectedDrive != previous || (changed && !selectedDrive.isVirtual) {
             invalidatePrintCheck()
@@ -2899,7 +3046,7 @@ final class StudioModel {
         invalidatePrintCheck()
         driveScan += 1
         hasDriveSelection = true
-        selectedDrive = drive.isVirtual ? .virtualDrive(for: project.discFormat) : drive
+        selectedDrive = drive.isVirtual ? .virtualDrive(for: printFormatOverride ?? project.discFormat) : drive
         if autoPrint, !canAutoPrint { autoPrint = false }
         probeSelectedDrive()
     }
@@ -2907,20 +3054,22 @@ final class StudioModel {
     // MARK: Background-Capable Burn Orchestration
 
     func startBurn(overrideProject: DiscProject? = nil, expectedDrive: OpticalDrive? = nil,
-                   calibrationRing: Bool = false, queued: PrintQueueItem? = nil, photoTrial: DriveCalibration? = nil,
+                   calibrationRing: Bool = false, queued: PrintQueue.Reservation? = nil, photoTrial: DriveCalibration? = nil,
                    automaticProbe: DiscProbe? = nil) {
         guard !isBurnActive, !isEjecting, expectedDrive == nil || expectedDrive == selectedDrive else { return }
-        let speed = queued?.speed ?? burnSpeed
-        let document = queued?.document ?? documentToken
-        let original = queued?.original ?? project
-        let snapshot = overrideProject ?? project
+        let document = queued?.item.document ?? documentToken
+        let original = queued?.item.original ?? project
+        let snapshot = queued?.plan.project ?? overrideProject ?? project
+        let speed = queued?.item.speed ?? writeSpeed(for: snapshot.discFormat)
+        // A queued design keeps the pack it was added with.
+        let discProfile: DiscProfile? = if let queued { queued.item.discProfile } else { self.discProfile(for: snapshot.discFormat) }
         let drive = selectedDrive.isVirtual ? OpticalDrive.virtualDrive(for: snapshot.discFormat) : selectedDrive
         if !drive.isVirtual {
             guard let probe = driveProbe, !isProbingDrive else {
                 fail(BurnError.notReady("Check the drive and insert a matching blank disc."))
                 return
             }
-            if let issue = BurnPreflight.issue(snapshot, drive: drive, probe: probe) {
+            if let issue = BurnPreflight.issue(snapshot, drive: drive, probe: probe, discProfile: discProfile) {
                 fail(BurnError.notReady(issue))
                 return
             }
@@ -2950,12 +3099,13 @@ final class StudioModel {
         burnProjectTitle = snapshot.title.isEmpty ? "Untitled Disc" : snapshot.title
         burnedDiscFormat = snapshot.discFormat
         burnedRenderStyle = snapshot.renderStyle
-        burnField = calibrationRing || queued != nil ? .blank() : field
+        burnField = calibrationRing || queued != nil || snapshot != project ? .blank() : field
         burnFieldVersion &+= 1
         let plannedMap = snapshot.radialMap(
-            activeOuterRadiusMm: overrideProject == nil && snapshot.trimUnusedOuterMargin
+            activeOuterRadiusMm: queued == nil && snapshot == project && snapshot.trimUnusedOuterMargin
                 ? cachedActiveOuterRadiusMm ?? field.activeOuterRadiusMm()
-                : nil
+                : nil,
+            discProfile: discProfile
         )
         burnedMap = plannedMap
         let speedText = speed.label
@@ -2977,7 +3127,7 @@ final class StudioModel {
             // Studio allows edits in the background. Render exactly the
             // document the user approved, even before the first task hop.
             let masterField = await Task.detached(priority: .userInitiated) {
-                AnimationComposer.compose(snapshot, options: .burnMaster)
+                AnimationComposer.compose(snapshot, options: .burn(snapshot.discFormat, discProfile: discProfile))
             }.value
             guard !cancellation.isCancelled else { return }
             self.burnField = masterField
@@ -2985,7 +3135,7 @@ final class StudioModel {
 
             var writer: HybridISOWriter
             do {
-                writer = try HybridISOWriter(project: snapshot, field: masterField)
+                writer = try Self.writer(snapshot, field: masterField, discProfile: discProfile)
                 // Recheck the approved hardware and fixed speed even when a
                 // six-bar trim is outside the manual project's save range.
                 writer.calibrationKey = key
@@ -2999,8 +3149,8 @@ final class StudioModel {
 
             let targetKBs = speed.resolvedKilobytesPerSecond(probe: self.driveProbe)
             let simulated: Double?
-            if drive.isVirtual && ProcessInfo.processInfo.environment["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1" {
-                simulated = 12.0
+            if drive.isVirtual, let pace = Self.simulatedPaceMBs {
+                simulated = pace
             } else {
                 simulated = drive.isVirtual && writer.plan.totalClusters <= 4096
                     ? Double(targetKBs) / 1000 * 4 : nil
@@ -3010,7 +3160,7 @@ final class StudioModel {
                 self.fail(BurnError.notReady(issue))
                 return
             }
-            await self.runBurn(.writer(writer), drive: drive, speed: speed, simulated: simulated, cancellation: cancellation, eject: queued?.eject)
+            await self.runBurn(.writer(writer), drive: drive, speed: speed, simulated: simulated, cancellation: cancellation, eject: queued?.item.eject)
             if self.isBurnCompleted, !calibrationRing, document == self.documentToken,
                snapshot.tileGrid == original.tileGrid,
                let label = TileWall.completedLabel(original: original, current: self.project, drive: drive) {
@@ -3048,9 +3198,7 @@ final class StudioModel {
         burnedViewingInstruction = image.kind == .calibration
             ? "Tilt and rotate the disc under one small white LED. Look for five groups of spokes. If you see only circles, stop before adjusting trim or burning another disc."
             : "Tilt the disc under one small white light to check the result."
-        #if HOLODISC_NIGHTLY
         if let tip = image.kind.viewingInstruction { burnedViewingInstruction = tip }
-        #endif
         burnField = nil
         burnedMap = image.map
         BurnLiveActivityController.shared.beginBurn(
@@ -3114,7 +3262,7 @@ final class StudioModel {
                         didAutoEject = true
                         self.queue.ejected(drive)
                         self.driveProbe = nil
-                        self.driveProbeError = "Tray open · insert a blank disc"
+                        self.driveProbeError = DriveIssue.trayOpenText
                         self.status = "Burn completed and disc ejected from \(drive.displayName)"
                     } catch {
                         self.status = "Burn completed on \(drive.displayName)"
@@ -3197,20 +3345,22 @@ final class StudioModel {
     }
 
     func probeSelectedDrive(retryAttempt: Int = 0, keepReadout: Bool = false) {
-        guard !isBurning, !isCheckingPrint else { return }
+        guard !isBurning, !isSettingUpDisc, !isCheckingPrint else { return }
         probeTask?.cancel()
         isProbingDrive = true
         if !keepReadout { driveProbe = nil }
         driveProbeError = nil
         let drive = selectedDrive
         let burner = burner
+        // Setup approves its test burn with this answer, so it must not be an early one.
+        let settling = discSetup != nil
         probeTask = Task { [weak self] in
             if retryAttempt > 0 {
                 try? await Task.sleep(for: .milliseconds(250 * retryAttempt))
                 guard !Task.isCancelled else { return }
             }
             let result: Result<DiscProbe, Error>
-            do { result = .success(try await burner.probe(drive)) } catch { result = .failure(error) }
+            do { result = .success(try await burner.probe(drive, settling: settling)) } catch { result = .failure(error) }
             guard let self, !Task.isCancelled,
                   self.selectedDrive.id == drive.id,
                   self.selectedDrive.isVirtual == drive.isVirtual else { return }
@@ -3237,7 +3387,7 @@ final class StudioModel {
         invalidatePrintCheck()
         driveProbe = nil
         if error as? BurnError == .noMedium { queue.ejected(drive) }
-        driveProbeError = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        driveProbeError = DriveIssue.text(for: error)
     }
 
     /// Eject exactly one drive: `drive` when a view names it, otherwise
@@ -3245,7 +3395,7 @@ final class StudioModel {
     /// The virtual burner has no tray, and its selection never redirects an
     /// eject to some physical drive the caller did not name.
     func ejectDisc(drive: OpticalDrive? = nil) {
-        guard !isEjecting, !isBurning else { return }
+        guard !isEjecting, !isBurning, !isSettingUpDisc else { return }
         guard let target = drive ?? connectedDrive else {
             status = "No optical drive connected"
             return
@@ -3273,7 +3423,7 @@ final class StudioModel {
                 queue.ejected(target)
                 if !selectedDrive.isVirtual, selectedDrive.id == target.id {
                     driveProbe = nil
-                    driveProbeError = "Tray open · insert a blank disc"
+                    driveProbeError = DriveIssue.trayOpenText
                 }
                 status = "Ejected disc from \(target.displayName)"
             } catch {

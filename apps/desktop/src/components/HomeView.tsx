@@ -704,7 +704,7 @@ export function HomeView({
     >
       <div
         style={{
-          maxWidth: 840,
+          maxWidth: 952,
           margin: "0 auto",
           padding: "40px 36px 48px",
           display: "flex",
@@ -1297,7 +1297,7 @@ export function HomeView({
           )}
         </section>
 
-        {/* Starter Templates Gallery (Curated 9 macOS-Parity 3D Templates — 3×3 Grid) */}
+        {/* Starter Templates Gallery (Curated 9 macOS-Parity 3D Templates — 4 columns) */}
         <section style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between" }}>
             <h2 style={{ margin: 0, fontSize: 16, fontWeight: 600, color: "var(--text, #f2f2f5)" }}>
@@ -1311,7 +1311,7 @@ export function HomeView({
           <div
             style={{
               display: "grid",
-              gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))",
+              gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
               gap: 16,
             }}
           >

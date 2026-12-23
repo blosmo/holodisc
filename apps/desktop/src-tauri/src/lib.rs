@@ -1,5 +1,7 @@
 pub mod burner;
 mod cd_channel;
+mod disc_timer;
+pub mod spiral;
 mod drive_access;
 mod drive_test;
 pub mod fast_optical;
@@ -173,6 +175,36 @@ fn checked_selection(drive_id: &str, disc: Option<DiscProbe>) -> Result<Option<D
 }
 
 #[tauri::command]
+async fn inspect_finished_disc(state: State<'_, AppState>, drive_id: String) -> Result<disc_timer::FinishedDisc, String> {
+    let permit = state.drive.command()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = permit;
+        disc_timer::inspect(open_transport(&drive_id)?.as_mut())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// One step of disc setup. Reads only. `kbps` sets the read speed first.
+#[tauri::command]
+async fn time_disc_reads(
+    state: State<'_, AppState>, drive_id: String, lbas: Vec<u32>, kbps: Option<u16>,
+) -> Result<Vec<Option<f64>>, String> {
+    static ORIGIN: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    let permit = state.drive.command()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = permit;
+        let mut transport = open_transport(&drive_id)?;
+        if let Some(kbps) = kbps {
+            disc_timer::set_read_speed(transport.as_mut(), kbps);
+        }
+        disc_timer::timed_reads(transport.as_mut(), &lbas, *ORIGIN)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 fn eject_drive(state: State<'_, AppState>, drive_id: String) -> Result<(), String> {
     let _guard = state.drive.command()?;
     let mut transport = open_transport(&drive_id)?;
@@ -297,6 +329,7 @@ async fn burn_hologram_stream(
             let mut notify = |done: u64, cancelled: bool| {
                 let percent = done.saturating_mul(100) / total_bytes.max(1);
                 let progress = BurnProgress {
+                    evidence: Default::default(),
                     ejected: false,
                     preparation_percent: (!cancelled).then_some(percent.min(100) as u8),
                     stage: if cancelled {
@@ -821,6 +854,8 @@ pub fn run() {
             probe_drive,
             staging_free_bytes,
             eject_drive,
+            inspect_finished_disc,
+            time_disc_reads,
             cancel_burn,
             snapshot_queue_files,
             release_queue_files,

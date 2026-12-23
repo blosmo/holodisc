@@ -27,6 +27,7 @@ public enum MMCCDB {
         case modeSelect10 = 0x55
         case modeSense10 = 0x5A
         case closeTrackSession = 0x5B
+        case read12 = 0xA8
         case write12 = 0xAA
         case getPerformance = 0xAC
         case readDiscStructure = 0xAD
@@ -90,6 +91,32 @@ public enum MMCCDB {
         let frames = (UInt32(response[12]) * 60 + UInt32(response[13])) * 75 + UInt32(response[14])
         guard frames > 150 else { return nil }
         return (response[6] & 0x40 != 0 ? cdRWProfile : cdRProfile, frames - 150)
+    }
+
+    /// The media code in the ATIP lead-in time, such as "97:26.66". Nil when the drive reports none.
+    public static func parseATIPCode(_ response: [UInt8]) -> String? {
+        guard response.count >= 11, be16(response, 0) >= 9, response[6] & 0x80 != 0,
+              response[8] == 97, response[9] < 60, response[10] < 75 else { return nil }
+        return String(format: "97:%02d.%02d", Int(response[9]), Int(response[10]))
+    }
+
+    /// SET CD SPEED for reading. The write speed stays at the drive's maximum.
+    public static func setCDSpeed(readKBs: UInt32) -> [UInt8] {
+        var c = [UInt8](repeating: 0, count: 12)
+        c[0] = Opcode.setCDSpeed.rawValue
+        put16(&c, 2, UInt16(clamping: readKBs))
+        put16(&c, 4, UInt16.max)
+        return c
+    }
+
+    /// READ(12) for one sector with Force Unit Access, so the drive goes back to the disc.
+    public static func timedRead(lba: UInt32) -> [UInt8] {
+        var c = [UInt8](repeating: 0, count: 12)
+        c[0] = Opcode.read12.rawValue
+        c[1] = 0x08
+        put32(&c, 2, lba)
+        put32(&c, 6, 1)
+        return c
     }
 
     public static func setCDSpeed(writeKBs: UInt32) -> [UInt8] {
@@ -297,6 +324,15 @@ public enum MMCCDB {
         let current = (configResponse[10] & 0x01) != 0
         let streamWriting = (configResponse[12] & 0x01) != 0
         return current && streamWriting
+    }
+
+    /// The disc type as disc profiles name it, from the drive's current-profile number.
+    /// Same table as `discKind` in the desktop app. Nil for any disc a profile cannot describe.
+    public static func recordableKind(_ profile: UInt16) -> String? {
+        switch profile {
+        case 0x0009, 0x000A, 0x0011, 0x0013, 0x0014, 0x001A, 0x001B: profileName(profile)
+        default: nil
+        }
     }
 
     public static func profileName(_ profile: UInt16) -> String {

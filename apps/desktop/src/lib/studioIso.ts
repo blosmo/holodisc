@@ -1,3 +1,4 @@
+import { profileImageOptions } from "@holodisc/optical/discProfiles";
 import { parseStock } from "@holodisc/optical/bdStock";
 import { CD_CALIBRATION_SPOKE, CD_CLUSTERS, cdClustersToRadius } from "@holodisc/optical/cd";
 import {
@@ -16,9 +17,14 @@ function hasVisibleCdCalibrationSpoke(doc: StudioDocument): boolean {
   );
 }
 
+/** With a saved pack the track's true edges are known, so a full disc needs no stretch to fit. */
+export function usesProfileRadius(doc: StudioDocument): boolean {
+  return doc.span === "full" && !!doc.discProfile && doc.discProfile.format === doc.format;
+}
+
 export function usesDirectCdRadius(doc: StudioDocument): boolean {
   return doc.format === "cdr700" && (
-    (doc.span === "full" && Boolean(doc.smartTrimOuterBlank)) || hasVisibleCdCalibrationSpoke(doc)
+    (doc.span === "full" && Boolean(doc.smartTrimOuterBlank)) || usesProfileRadius(doc) || hasVisibleCdCalibrationSpoke(doc)
   );
 }
 
@@ -35,7 +41,7 @@ export function burnPreviewLayout(
   const media = mediaPlan?.mediaRegion;
   const mediaBandMm: [number, number] | null = media ? [media.rStartMm, media.rEndMm] : null;
   const nativeTrim = !plan?.mediaRegion && doc.span === "full" && doc.smartTrimOuterBlank;
-  if (!plan || nativeTrim || usesDirectCdRadius(doc)) return { field, mediaBandMm };
+  if (!plan || nativeTrim || usesDirectCdRadius(doc) || usesProfileRadius(doc)) return { field, mediaBandMm };
 
   const [rMinMm, rMaxMm] = plan.mediaRegion
     ? [plan.hologramRegion.rStartMm, plan.hologramRegion.rEndMm]
@@ -57,9 +63,12 @@ export function studioTargetClusters({ span, format }: Pick<StudioDocument, "spa
   return format === "dvdr" ? FULL_DVD_CLUSTERS : FULL_DISC_CLUSTERS;
 }
 
-export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg">) {
+export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast" | "discProfile">) {
   const stock = doc.mediaPreset;
+  // A profile carries the whole track, its own twist and its own symbols.
+  if (doc.discProfile?.format === doc.format) return { ...profileImageOptions(doc.discProfile), bdStock: "standard" as const, spiralShearTrimDeg: 0 };
   return {
+    ...(doc.format === "dvdr" ? { dvdCalibration: doc.dvdCalibration, dvdContrast: doc.dvdContrast } : {}),
     bdStock: doc.format === "bdr" && stock !== "sonyBD" ? parseStock(stock) : "standard" as const,
     spiralShearTrimDeg: doc.spiralShearTrimDeg,
   };

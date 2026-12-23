@@ -35,6 +35,12 @@ struct BurnReportDraftTests {
         #expect(privateDraft.setupSummary.isEmpty)
     }
 
+    @Test func theScreenUsesPlainStageTitlesAndReportsKeepTheDriveTerms() {
+        #expect(BurnStage.writing.title == "Writing to the disc" && BurnStage.writing.label == "Writing RUB clusters")
+        #expect(BurnStage.closingTrack.title == "Finishing the disc" && BurnStage.closingTrack.label == "Close track")
+        #expect(BurnStage.failed("no disc").title == "Failed: no disc")
+    }
+
     @Test func handoffKeepsOnlyDriveErrorTokensAndExcludesPrivateFields() {
         let draft = BurnReportDraft(details: """
         Failed during: Finalize disc

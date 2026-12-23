@@ -1,4 +1,7 @@
 import { FirstDiscSetup, needsFirstDiscSetup } from "./components/FirstDiscSetup";
+import { DiscSetup } from "./components/DiscSetup";
+import { activeProfile, useProfileStore } from "./lib/discProfileStore";
+import type { DiscProfile } from "@holodisc/optical/discProfiles";
 import { recordBurn } from "./lib/burnHistory";
 import { blankArtwork, imageSpace, sameDisc, storageIssue } from "./lib/burnPreflight";
 import { MediaStock } from "./components/MediaStock";
@@ -9,10 +12,10 @@ import { documentHistory, newHistory, type StudioMedia } from "./lib/documentHis
 import { isTextEntry } from "./lib/textEntry";
 import { SidebarTools, type FooterMenu } from "./components/SidebarTools";
 import { NightlyBadge } from "./components/NightlyBadge";
-import { fitParallax, focusFrontFace } from "./lib/parallax";
+import { fitParallax, focusFrontFace, placeFaceInDiscPlane } from "./lib/parallax";
 import { guidedTestPlan } from "./lib/guidedTest";
 import { prepareTestImage, discardTestImage } from "./lib/testImage";
-import { blankForJob, queuedImage, type PrintJob } from "./lib/printQueue";
+import { blankForJob, type PrintAttempt } from "./lib/printQueue";
 import { usePrintQueue } from "./lib/printQueueController";
 import { UpdateButton, useAppUpdates } from "./components/AppUpdates";
 import { fullCoverageLabel } from "./lib/burnCoverage";
@@ -22,6 +25,7 @@ import { driveAfterScan, driveReadiness } from "./lib/driveReadiness";
 import { CD_EFFECT_DESCRIPTION, CD_EFFECT_LABEL } from "@holodisc/optical/cd";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { DiscFormat } from "@holodisc/optical/dvd";
+import { DvdCalibration } from "./components/DvdCalibration";
 import { generateIsoClustersAsync } from "@holodisc/optical/isoWriter";
 import { parseObjMesh, type Mesh } from "@holodisc/optical/multiview";
 import { ActivityQueueDrawer, type StudioQueueJob } from "./components/ActivityQueueDrawer";
@@ -119,6 +123,7 @@ import { ZoetropeDecalModal } from "./components/ZoetropeDecalModal";
 import type { DesignAgentDeferredRequest } from "./lib/discDesignAgent";
 import {
   DEFAULT_SILHOUETTE_EXTRUDE,
+  extrudePlacement,
   extrudeSilhouetteTo3DMesh,
   removeBackgroundSota,
   type Image3DMode,
@@ -166,8 +171,8 @@ import {
   rasterizeImageDataUrl,
   stereoEyePreviewTiltDeg,
 } from "./lib/studioEngine";
-import { studioStock, generateBrowserIsoClusters, studioTargetClusters, usesDirectCdRadius } from "./lib/studioIso";
-import { buildNativeStreamSpec, composeBurnField, imageForSubmission, planStudioImage, type StudioImage } from "./lib/studioBurn";
+import { studioStock, generateBrowserIsoClusters, usesDirectCdRadius } from "./lib/studioIso";
+import { applyPrintOverrides, printClusters, type PrintOverrides, buildNativeStreamSpec, composeBurnField, imageForSubmission, planStudioImage, type StudioImage } from "./lib/studioBurn";
 import {
   FONT_FAMILIES,
   FONT_WEIGHTS,
@@ -300,7 +305,7 @@ function saveStockShearTrimDeg(stock: MediaPreset, deg: number): void {
 /** macOS StudioModel.setMediaPreset: a new stock recalls its saved trim; the same stock keeps the document trim. */
 function withStockShearTrim(prev: StudioDocument, next: StudioDocument): StudioDocument {
   const stock = trimStockOf(next);
-  return stock === trimStockOf(prev) ? next : { ...next, spiralShearTrimDeg: loadStockShearTrimDeg(stock) };
+  return stock === trimStockOf(prev) ? next : { ...next, dvdCalibration: undefined, dvdContrast: undefined, spiralShearTrimDeg: loadStockShearTrimDeg(stock) };
 }
 
 /** Studio lamp slider help (macOS InspectorView copy) plus the Alt+drag / middle-drag canvas gesture. */
@@ -438,6 +443,8 @@ export function App() {
       }),
     );
   };
+  // The design the app started with, until the first edit or opened project.
+  const starterDoc = useRef(doc);
   const handleUndo = useCallback(() => dispatchDoc({ type: "undo" }), []);
   const handleRedo = useCallback(() => dispatchDoc({ type: "redo" }), []);
   const [selectedLayerId, setSelectedLayerId] = useState<string | null>(
@@ -541,10 +548,23 @@ export function App() {
 
   // Modals, Projects Library, MCP & Saved 3D Assets
   const [firstDisc, setFirstDisc] = useState(() => isTauriRuntime() && needsFirstDiscSetup());
+  const [discSetup, setDiscSetup] = useState<{ again?: DiscProfile; fromBurn?: boolean } | null>(null);
   const [showHome, setShowHome] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTabId>("opticalDrive");
   const [sheetMode, setSheetMode] = useState<"setup" | "burn" | "drive" | "fromBurn" | "reviewTrial" | null>(null);
+  const [overrides, setOverrides] = useState<PrintOverrides>({});
+  const [sheetSpeed, setSheetSpeed] = useState<BurnSpeed>();
+  const [sheetEject, setSheetEject] = useState<boolean>();
+  const [reviewImage, setReviewImage] = useState<StudioImage | null>(null);
+  const printDoc = useMemo(() => applyPrintOverrides(doc, overrides), [doc, overrides]);
+  useLayoutEffect(() => {
+    if (sheetMode === null) {
+      setOverrides({});
+      setSheetSpeed(undefined);
+      setSheetEject(undefined);
+    }
+  }, [sheetMode]);
   const showBurnSheet = sheetMode !== null && sheetMode !== "reviewTrial";
   const setShowBurnSheet = useCallback((visible: boolean) => setSheetMode(visible ? "burn" : null), []);
   const [showZoetropeModal, setShowZoetropeModal] = useState(false);
@@ -577,7 +597,7 @@ export function App() {
   const [hostPlatform, setHostPlatform] = useState<HostPlatformInfo | null>(null);
   const [drives, setDrives] = useState<OpticalDrive[]>([]);
   const [driveChoice, setSelectedDriveId] = useState<string | null>(null);
-  const selectedDriveId = driveForFormat(driveChoice ?? "", doc.format);
+  const selectedDriveId = driveForFormat(driveChoice ?? "", printDoc.format);
   const selectedDrive = drives.find((d) => d.id === selectedDriveId);
   const driveScan = useRef(0);
   const [ejecting, setEjecting] = useState(false);
@@ -591,7 +611,7 @@ export function App() {
   const probe = currentProbe?.probe ?? null;
   const probeError = scanError ?? currentProbe?.error ??
     (currentProbe && !probe ? "Insert a blank disc and select Refresh drives." : null);
-  const readiness = driveReadiness(selectedDrive, probe, doc.format, probeError);
+  const readiness = driveReadiness(selectedDrive, probe, printDoc.format, probeError);
   const [speed, setSpeed] = useState<BurnSpeed>(() => {
     try {
       const raw = localStorage.getItem(HOLODISC_DRIVE_PREFS_STORAGE_KEY);
@@ -604,6 +624,8 @@ export function App() {
     }
     return "x2";
   });
+  // Below its slowest rate a CD drive picks a speed itself. The highest one is proven.
+  const printSpeed = sheetSpeed ?? (printDoc.format === "cdr700" ? "max" : speed);
   const [ejectAfter, setEjectAfter] = useState(() => {
     try {
       const raw = localStorage.getItem(HOLODISC_DRIVE_PREFS_STORAGE_KEY);
@@ -616,6 +638,7 @@ export function App() {
     }
     return true;
   });
+  const printEject = sheetEject ?? ejectAfter;
   const [burnProgress, setBurnProgress] = useState<BurnProgress | null>(null);
   const [submittedImage, setSubmittedImage] = useState<(StudioImage & {
     speed: BurnSpeed; eject: boolean; writer?: OpticalDrive; disc: DiscProbe | null;
@@ -803,7 +826,7 @@ export function App() {
 
   // Auto-rock preview for Animate mode (slower under prefers-reduced-motion, like macOS)
   useEffect(() => {
-    if (!autoRock || (doc.format === "dvdr" && (showBurnSheet || showReviewModal))) return;
+    if (!autoRock || (printDoc.format === "dvdr" && (showBurnSheet || showReviewModal))) return;
     let frame = 0;
     let phase = 0;
     let last = performance.now();
@@ -818,7 +841,7 @@ export function App() {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [autoRock, motionFrameCount, doc.format, showBurnSheet, showReviewModal]);
+  }, [autoRock, motionFrameCount, printDoc.format, showBurnSheet, showReviewModal]);
 
   const refreshSavedProjects = useCallback(async () => {
     try {
@@ -1002,14 +1025,18 @@ export function App() {
   const dvdFrame = doc.format === "dvdr" && animationConfig.mode !== "static3D"
     ? Math.max(0, Math.min(activeAnimFrame, motionFrameCount - 1)) : undefined;
   const field = useMemo(() => composeBurnField(doc, dvdFrame), [doc, dvdFrame]);
+  const printFrame = printDoc.format === "dvdr" && animationConfig.mode !== "static3D"
+    ? Math.max(0, Math.min(activeAnimFrame, motionFrameCount - 1)) : undefined;
+  const printField = useMemo(() => doc === printDoc ? field : composeBurnField(printDoc, printFrame),
+    [doc, printDoc, field, printFrame]);
   const parallax = useMemo(() => {
-    if ((sheetMode !== "burn" && !showReviewModal) || doc.format !== "bdr" ||
-        doc.renderStyle !== "stereoParallax3D" || doc.stereoViewPreset !== "continuousFullBand8" ||
-        animationConfig.mode !== "static3D" || !doc.layers.some(l => l.isVisible && l.kind === "model3D")) return;
-    return buildOpticalLutPayload(doc, field, animationConfig, {
+    if ((sheetMode !== "burn" && !showReviewModal) || printDoc.format !== "bdr" ||
+        printDoc.renderStyle !== "stereoParallax3D" || printDoc.stereoViewPreset !== "continuousFullBand8" ||
+        animationConfig.mode !== "static3D" || !printDoc.layers.some(l => l.isVisible && l.kind === "model3D")) return;
+    return buildOpticalLutPayload(printDoc, printField, animationConfig, {
       audit: true, radialBins: 96, angularBins: 512, rasterSize: 384,
     }).parallax;
-  }, [sheetMode, showReviewModal, doc, field, animationConfig]);
+  }, [sheetMode, showReviewModal, printDoc, printField, animationConfig]);
   // Full-wall cartesian preview + per-tile occupancy analysis (only computed when Tile Wall is active)
   const wallActive = isTileWallActive(doc.tileGrid);
   const wallOverviewSurface = useMemo(
@@ -1096,48 +1123,28 @@ export function App() {
     });
   }, [wallActive, doc.tileGrid, doc.title, wallOverviewSurface]);
 
-  const targetClusters = useMemo(() => {
-    const fullClusters = studioTargetClusters(doc);
-    if (doc.format === "cdr700" || doc.span !== "full") return fullClusters;
-    if (doc.smartTrimOuterBlank) {
-      // Match macOS DiscComposition.swift:713-738: trim clusters beyond outermost active artwork + 1.2 mm guard.
-      let maxLitRow = -1;
-      for (let ri = field.radialBins - 1; ri >= 0; ri--) {
-        const rowBase = ri * field.angularBins;
-        for (let ai = 0; ai < field.angularBins; ai++) {
-          if (field.field[rowBase + ai] >= 0.05) {
-            maxLitRow = ri;
-            break;
-          }
-        }
-        if (maxLitRow >= 0) break;
-      }
-      if (maxLitRow >= 0) {
-        const outerArtMm =
-          field.rMinMm + ((maxLitRow + 1) / field.radialBins) * (field.rMaxMm - field.rMinMm) + 1.2;
-        const clampedOuter = Math.max(field.rMinMm + 4.0, Math.min(field.rMaxMm, outerArtMm));
-        if (clampedOuter < field.rMaxMm - 0.5) {
-          const areaFrac =
-            (clampedOuter * clampedOuter - field.rMinMm * field.rMinMm) /
-            (field.rMaxMm * field.rMaxMm - field.rMinMm * field.rMinMm);
-          return Math.max(4096, Math.min(fullClusters, Math.ceil(fullClusters * areaFrac)));
-        }
-      }
-    }
-    return fullClusters;
-  }, [doc, field]);
-
   const studioImage = useMemo(() => {
     try {
-      return planStudioImage({ doc, field, dvdFrame, clusters: targetClusters, mediaFiles, diskMixtapeFiles, mediaPosition });
+      return planStudioImage({ doc, field, dvdFrame, clusters: printClusters(doc, field), mediaFiles, diskMixtapeFiles, mediaPosition });
     } catch {
       return null;
     }
-  }, [doc, field, dvdFrame, targetClusters, mediaFiles, diskMixtapeFiles, mediaPosition]);
+  }, [doc, field, dvdFrame, mediaFiles, diskMixtapeFiles, mediaPosition]);
   const isoPlan = studioImage?.plan ?? null;
   const mediaBandPlan = studioImage?.mediaPlan ?? null;
-  const sheetImage = submittedImage ?? studioImage;
-  const sheetDoc = sheetImage?.doc ?? doc;
+  const profileStore = useProfileStore();
+  const discProfile = activeProfile(profileStore, printDoc.format, probe);
+  const printImage = useMemo(() => {
+    if (printDoc === doc && !discProfile) return studioImage;
+    try {
+      return planStudioImage({ doc: discProfile ? { ...printDoc, discProfile } : printDoc, field: printField, dvdFrame: printFrame,
+        clusters: printClusters(printDoc, printField), mediaFiles, diskMixtapeFiles, mediaPosition });
+    } catch {
+      return null;
+    }
+  }, [printDoc, doc, discProfile, studioImage, printField, printFrame, mediaFiles, diskMixtapeFiles, mediaPosition]);
+  const sheetImage = submittedImage ?? printImage;
+  const sheetDoc = sheetImage?.doc ?? printDoc;
 
   // Mixtape data band in field design radius for the live canvas (macOS
   // DiscComposition.mediaDesignBand(): Smart Trim on a full disc keeps the physical radius 1:1).
@@ -1187,8 +1194,11 @@ export function App() {
     void refreshDrives();
   }, [refreshDrives]);
 
+  // Disc setup asks the drive itself. Two checks at the same time can block each other.
+  const settingUp = useRef(false);
+  useLayoutEffect(() => { settingUp.current = !!discSetup; }, [discSetup]);
   useEffect(() => {
-    if (!selectedDrive || activeBurn.current) return;
+    if (!selectedDrive || activeBurn.current || settingUp.current) return;
     let active = true;
     const scan = driveScan.current;
     setProbeResult(null);
@@ -1207,8 +1217,9 @@ export function App() {
   }, [selectedDrive]);
 
   const addLayer = useCallback(
-    (layer: StudioLayer, fit = true) => {
-      commitDoc((prev) => ({ ...prev, layers: [...prev.layers, fit && animationConfig.mode === "static3D" ? fitParallax(prev, layer) : layer] }));
+    (layer: StudioLayer, depth: "fit" | "face" | "keep" = "fit") => {
+      const place = { fit: fitParallax, face: placeFaceInDiscPlane, keep: null }[depth];
+      commitDoc((prev) => ({ ...prev, layers: [...prev.layers, place && animationConfig.mode === "static3D" ? place(prev, layer) : layer] }));
       // Keep the multi-selection in step so Delete/Mirror act on the new layer, not the old one.
       setSelectedLayerId(layer.id);
       setSelectedLayerIds([layer.id]);
@@ -1335,7 +1346,7 @@ export function App() {
             cutout.rgba,
             cutout.width,
             cutout.height,
-            { thickness, bevel, resolution: 128 },
+            { thickness, bevel, ...extrudePlacement(cutout).cut },
             layer.name,
           );
         } else {
@@ -1402,7 +1413,7 @@ export function App() {
         try {
           const dataUrl = String(reader.result);
           if (isCdEtching) {
-            const ras = await rasterizeImageDataUrl(dataUrl);
+            const ras = await rasterizeImageDataUrl(dataUrl, 2048);
             addLayer({
               id: nextLayerId(),
               name: cleanName,
@@ -1426,7 +1437,7 @@ export function App() {
               symmetryMode: "none",
               repeatCount: 1,
               symmetrySpacing: 1,
-              coverZoom: 0.72,
+              coverZoom: 1,
               coverOffsetXMm: 0,
               coverOffsetYMm: 0,
               imageDataUrl: dataUrl,
@@ -1448,6 +1459,8 @@ export function App() {
           const mode = cutout.recommendedMode;
           const thickness = DEFAULT_SILHOUETTE_EXTRUDE.thickness;
           const bevel = DEFAULT_SILHOUETTE_EXTRUDE.bevel;
+          const placement = extrudePlacement(cutout);
+          const pose = mode === "extrude3D" ? placement.pose : { coverZoom: 0.72, yaw3DDeg: 0, pitch3DDeg: 0 };
 
           let mesh: StudioLayer["customMesh"];
           if (mode === "extrude3D") {
@@ -1456,7 +1469,7 @@ export function App() {
               cutout.rgba,
               cutout.width,
               cutout.height,
-              { thickness, bevel, resolution: 128 },
+              { thickness, bevel, ...placement.cut },
               cleanName,
             );
           } else {
@@ -1482,8 +1495,6 @@ export function App() {
             angleDeg: 90,
             scale: 14,
             rotationDeg: 0,
-            yaw3DDeg: mode === "extrude3D" ? -18 : 0,
-            pitch3DDeg: mode === "extrude3D" ? 12 : 0,
             roll3DDeg: 0,
             depthScale: 1.0,
             zOffsetMm: 0.0,
@@ -1495,7 +1506,7 @@ export function App() {
             symmetryMode: "none",
             repeatCount: 1,
             symmetrySpacing: 1,
-            coverZoom: 0.72,
+            ...pose,
             coverOffsetXMm: 0,
             coverOffsetYMm: 0,
             ...(mesh ? { customMesh: mesh, objText: meshToObjText(mesh) } : {}),
@@ -1509,7 +1520,7 @@ export function App() {
             imageHeight: ras.height,
             imageLuma: ras.luma,
             imageAlpha: ras.alpha,
-          });
+          }, mode === "extrude3D" ? placement.depth : "fit");
           if (jobId) {
             updateJob(jobId, {
               status: "done",
@@ -1642,7 +1653,7 @@ export function App() {
                   customMesh: mesh,
                   objText,
                   ...req.placement,
-                }, false);
+                }, "keep");
               }
             } else {
               addLayer({
@@ -1674,7 +1685,7 @@ export function App() {
                 customMesh: mesh,
                 objText,
                 ...req.placement,
-              }, req.placement.depthScale === undefined);
+              }, req.placement.depthScale === undefined ? "fit" : "keep");
             }
             updateJob(jobId, { status: "done", progress: 100, detail: "Added normal-baked 3D relief layer" });
           } catch (err) {
@@ -1817,9 +1828,10 @@ export function App() {
     [],
   );
 
-  const handleExportIso = useCallback(async () => {
+  const handleExportIso = useCallback(async (requested: StudioImage | null = printDoc === doc ? printImage : studioImage) => {
     closePopovers();
-    if (!isoPlan || !studioImage || studioImage.emptyDvd) return;
+    if (!requested || requested.emptyDvd) return;
+    const { doc, plan: isoPlan, field, mediaFiles, mediaPosition } = requested;
     setStatusNotice(null);
     if (!isTauriRuntime()) {
       setBusyMessage("Generating preview ISO...");
@@ -1856,8 +1868,8 @@ export function App() {
       try {
         const outPath =
           mediaFiles.length === 0
-            ? await exportHologramIso(savePath, await buildNativeStreamSpec(studioImage))
-            : await streamIsoToPath(savePath, studioImage);
+            ? await exportHologramIso(savePath, await buildNativeStreamSpec(requested))
+            : await streamIsoToPath(savePath, requested);
         updateJob(jobId, { status: "done", progress: 100, detail: `Saved ${outPath}` });
         setStatusNotice({ kind: "ok", text: `Exported ISO image to ${outPath}` });
       } catch (innerErr) {
@@ -1871,11 +1883,6 @@ export function App() {
     }
   }, [
     closePopovers,
-    isoPlan,
-    doc,
-    field,
-    mediaFiles,
-    mediaPosition,
     studioImage,
     streamIsoToPath,
     enqueueJob,
@@ -1942,7 +1949,7 @@ export function App() {
 
   async function handleDriveTest(burnSpeed: BurnSpeed, key: string | null, guided: boolean) {
     const drive = selectedDrive;
-    if (activeBurn.current || !readiness.canStart || doc.format !== "bdr" || !drive || drive.isVirtual ||
+    if (activeBurn.current || !readiness.canStart || printDoc.format !== "bdr" || !drive || drive.isVirtual ||
         !probe?.ready || !probe.isBlank || probe.profile !== 0x41 || burnSpeed === "max" || busyMessage || burnProgress) return;
     const controller = new AbortController();
     activeBurn.current = controller;
@@ -1993,7 +2000,7 @@ export function App() {
         throw new Error("The drive or disc changed. Refresh the drive before burning.");
       }
       testSettings = { format: "bdr", mediaPreset: chosen.mediaPreset, spiralShearTrimDeg: chosen.verificationTrim ?? 0 };
-      const result = await burnIsoFile(selectedDriveId, chosen.path, burnSpeed, ejectAfter,
+      const result = await burnIsoFile(selectedDriveId, chosen.path, burnSpeed, printEject,
         (progress) => { last = progress; setBusyMessage(null); setBurnProgress(progress); }, false, "bdr", chosen.tag, key, controller.signal, probe);
       setBurnProgress(recordBurn(result, drive, probe, hostPlatform?.os, burnSpeed, testSettings, true));
     } catch (error) {
@@ -2021,13 +2028,13 @@ export function App() {
   // a speed the drive cannot use never rewrites the saved Settings default in `speed`.
   const handleStartBurn = useCallback(
     async (burnSpeed: BurnSpeed, profile?: DriveProfile, spokes = false,
-      queued?: { job: PrintJob; probe: DiscProbe | null }): Promise<BurnProgress | undefined> => {
+      queued?: { job: PrintAttempt; probe: DiscProbe | null }, direct?: StudioImage | null): Promise<BurnProgress | undefined> => {
       if (activeBurn.current || busyMessage || ejecting || (!queued && (burnProgress || !readiness.canStart))) return;
-      const source = queued?.job.doc ?? doc;
+      const source = queued?.job.originalDoc ?? queued?.job.doc ?? doc;
       const writer = queued?.job.drive ?? selectedDrive;
       const driveId = writer?.id ?? selectedDriveId;
       const disc = queued ? queued.probe : probe;
-      const eject = queued?.job.ejectAfter ?? ejectAfter;
+      const eject = queued?.job.ejectAfter ?? printEject;
       setStatusNotice(null);
       clearBurnSession();
 
@@ -2042,7 +2049,7 @@ export function App() {
       // Freeze the selected job before any asynchronous drive check. Studio can stay editable.
       let image: StudioImage | null;
       try {
-        image = queued ? queuedImage(queued.job) : imageForSubmission(doc, studioImage, spokes, profile);
+        image = queued ? queued.job.image : spokes ? imageForSubmission(printDoc, null, true, profile) : direct ?? null;
       } catch (error) {
         setStatusNotice({ kind: "error", text: String(error) });
         if (queued) throw error;
@@ -2158,7 +2165,7 @@ export function App() {
       }
     },
     [
-      studioImage,
+      printDoc,
       ejecting,
       busyMessage,
       burnProgress,
@@ -2171,7 +2178,7 @@ export function App() {
       setDoc,
       streamIsoToPath,
       selectedDriveId,
-      ejectAfter,
+      printEject,
     ],
   );
 
@@ -2179,7 +2186,7 @@ export function App() {
     burnProgress !== null && !["completed", "cancelled", "failed"].includes(burnProgress.stage);
 
   const printQueue = usePrintQueue({
-    drive: selectedDrive, image: studioImage, speed, probe, ejectAfter,
+    drive: selectedDrive, image: printImage, originalDoc: doc, speed: printSpeed, probe, ejectAfter: printEject,
     paused: showBurnSheet || showHome || showSettings || showZoetropeModal || showDepthModal ||
       !!modelPanel || !!splatPrepTarget || showDesignAgent || showReviewModal,
     busy: () => !!activeBurn.current || busyMessage !== null || isBurning || ejecting,
@@ -2261,6 +2268,7 @@ export function App() {
   /** Closes the Review modal; a review that gated a burn attempt continues to the Burn sheet once. */
   const closeReviewModal = useCallback((continueToBurn: boolean = true) => {
     setShowReviewModal(false);
+    setReviewImage(null);
     if (!reviewThenBurnRef.current) return;
     reviewThenBurnRef.current = false;
     setShowBurnSheet(continueToBurn);
@@ -2519,7 +2527,7 @@ export function App() {
           angleDeg: (selectedLayer.angleDeg + 30) % 360,
           text: selectedLayer.text ? { ...selectedLayer.text } : undefined,
         };
-        addLayer(copy, false);
+        addLayer(copy, "keep");
         return;
       }
       if ((e.key === "Delete" || e.key === "Backspace") && !editing && !anyModalOpen && selectedLayerIds.length > 0) {
@@ -2652,7 +2660,7 @@ export function App() {
       angleDeg: (layer.angleDeg + 30) % 360,
       text: layer.text ? { ...layer.text } : undefined,
     };
-    addLayer(copy, false);
+    addLayer(copy, "keep");
   };
 
   const removeLayer = (id: string) => {
@@ -6204,6 +6212,10 @@ export function App() {
 
                 </section>}
                 <section className="insp-section">
+                  {import.meta.env.MODE === "nightly" && doc.format === "dvdr" && !discProfile && (
+                    <DvdCalibration value={doc}
+                      onChange={patch => commitDoc(prev => ({ ...prev, ...patch }))} />
+                  )}
                   <MediaStock inspector key={doc.mediaPreset}
                     value={doc.format === "dvdr" ? "dvdR47" : doc.mediaPreset}
                     onChange={val => commitDoc(prev => withStockShearTrim(prev, {
@@ -6835,10 +6847,19 @@ export function App() {
 
       {firstDisc && !showBurnSheet && !burnProgress && <FirstDiscSetup finish={check => {
         setFirstDisc(false);
-        if (check && doc.format === "bdr") setSheetMode("setup");
+        if (check) setDiscSetup({});
       }} />}
 
+      {discSetup && <DiscSetup drives={drives} driveId={selectedDriveId} again={discSetup.again} onRefresh={refreshDrives}
+        onClose={() => { setDiscSetup(null); setShowBurnSheet(!!discSetup.fromBurn); void refreshDrives(); }}
+        onSaved={profile => {
+          // Someone who sets up CDs first wants to burn a CD. Never change a design they worked on.
+          if (doc === starterDoc.current) selectDiscFormat(profile.format);
+          setStatusNotice({ kind: "ok", text: `${profile.name} is ready.` });
+        }} />}
+
       <BurnSheetModal
+        printImage={submittedImage ? undefined : printImage}
         printQueue={printQueue}
         parallax={submittedImage ? undefined : parallax}
         open={showBurnSheet}
@@ -6880,8 +6901,8 @@ export function App() {
         selectedDriveId={burnSource?.writer?.id ?? selectedDriveId}
         probe={burnSource ? burnSource.disc : probe}
         probeError={burnSource ? null : probeError}
-        speed={burnSource?.speed ?? speed}
-        ejectAfter={submittedImage ? submittedImage.eject : ejectAfter}
+        speed={burnSource?.speed ?? printSpeed}
+        ejectAfter={submittedImage ? submittedImage.eject : printEject}
         busyMessage={busyMessage}
         testPreparation={testPreparation}
         testReview={testReview}
@@ -6903,28 +6924,27 @@ export function App() {
           });
         }}
         onExportAssemblyMap={handleExportAssemblyMap}
-        onSpanChange={(s) => commitDoc((prev) => ({ ...prev, span: s }))}
-        onMediaPresetChange={(p) =>
-          commitDoc((prev) =>
-            withStockShearTrim(prev, {
-              ...prev,
-              mediaPreset: p,
-              format: p === "cdR700" ? "cdr700" : p === "dvdR47" ? "dvdr" : "bdr",
-            }),
-          )
-        }
-        onSpiralShearChange={(deg) => {
-          saveStockShearTrimDeg(trimStockOf(doc), deg);
-          commitDoc((prev) => ({ ...prev, spiralShearTrimDeg: deg }));
+        onApplyToProject={printDoc === doc ? undefined : () => {
+          commitDoc(prev => applyPrintOverrides(prev, overrides));
+          setOverrides({});
         }}
-        onSmartTrimChange={(enabled) =>
-          commitDoc((prev) => ({ ...prev, smartTrimOuterBlank: enabled }))
-        }
+        discProfile={submittedImage ? sheetDoc.discProfile : discProfile}
+        onSetupDiscs={() => { setShowBurnSheet(false); setDiscSetup({ fromBurn: true }); }}
+        onSpanChange={span => setOverrides(prev => ({ ...prev, span }))}
+        onMediaPresetChange={mediaPreset => {
+          const { format, spiralShearTrimDeg } = withStockShearTrim(printDoc, {
+            ...printDoc, mediaPreset,
+            format: mediaPreset === "cdR700" ? "cdr700" : mediaPreset === "dvdR47" ? "dvdr" : "bdr",
+          });
+          setOverrides(prev => ({ ...prev, mediaPreset, format, spiralShearTrimDeg }));
+        }}
+        onSpiralShearChange={spiralShearTrimDeg => setOverrides(prev => ({ ...prev, spiralShearTrimDeg }))}
+        onSmartTrimChange={smartTrimOuterBlank => setOverrides(prev => ({ ...prev, smartTrimOuterBlank }))}
         onPreviewCalibrationSpokes={() => {
           setShowBurnSheet(false);
           // The editable preview can be used with another drive or speed.
           // Apply a matching profile only when submitting a burn.
-          void handleSelectMacosTemplate(createCalibrationDocument(doc), "calibration");
+          void handleSelectMacosTemplate(createCalibrationDocument(printDoc), "calibration");
         }}
         completedPhotoTrial={completedPhotoTrial}
         driveTest={driveTest}
@@ -6932,26 +6952,28 @@ export function App() {
           printQueue.setAuto(false);
           void handleDriveTest(burnSpeed, key, guided);
         }}
-        onBurnCalibrationRing={doc.format === "cdr700" ? undefined :
+        onBurnCalibrationRing={printDoc.format === "cdr700" ? undefined :
           (burnSpeed, profile) => {
             printQueue.setAuto(false);
             void handleStartBurn(burnSpeed, profile, true);
           }}
-        onOpenReview={() => {
-          setShowBurnSheet(false);
+        onOpenReview={image => {
+          setReviewImage(image ?? null);
+          reviewThenBurnRef.current = true;
+          setSheetMode("reviewTrial");
           setShowReviewModal(true);
         }}
-        onUseStereo3D={() => commitDoc((prev) => ({ ...prev, renderStyle: "stereoParallax3D" }))}
-        onUseRadial360={() => commitDoc((prev) => ({ ...prev, stereoProjection: "tangential" }))}
+        onUseStereo3D={() => setOverrides((prev) => ({ ...prev, renderStyle: "stereoParallax3D" }))}
+        onUseRadial360={() => setOverrides((prev) => ({ ...prev, stereoProjection: "tangential" }))}
         onSelectDrive={setSelectedDriveId}
         onRefreshDrives={() => void refreshDrives()}
         onEjectDrive={() => void handleEjectDrive()}
-        onSpeedChange={setSpeed}
-        onEjectAfterChange={setEjectAfter}
-        onExportIso={() => void handleExportIso()}
-        onStartBurn={(burnSpeed, profile) => {
+        onSpeedChange={setSheetSpeed}
+        onEjectAfterChange={setSheetEject}
+        onExportIso={image => void handleExportIso(image)}
+        onStartBurn={(burnSpeed, profile, image) => {
           printQueue.setAuto(false);
-          void handleStartBurn(burnSpeed, profile);
+          void handleStartBurn(burnSpeed, profile, false, undefined, image);
         }}
         onCancelBurn={handleCancelBurn}
         onClearBurnSession={clearBurnSession}
@@ -6965,6 +6987,7 @@ export function App() {
 
       <SettingsModal
         updates={updates}
+        onSetupDiscs={again => { setShowSettings(false); setDiscSetup({ again }); }}
         open={showSettings}
         initialTab={settingsInitialTab}
         defaultFormat={doc.format}
@@ -7144,8 +7167,8 @@ export function App() {
       <MultiAgentReviewModal
         parallax={parallax}
         open={showReviewModal}
-        document={doc}
-        field={field}
+        document={reviewImage?.doc ?? printDoc}
+        field={reviewImage?.field ?? printField}
         onOpenSettings={() => {
           // Leaving for Settings ends a pre-burn review without opening the Burn sheet.
           closeReviewModal(false);

@@ -1,3 +1,4 @@
+import type { fittedSpiral } from "./mediaStock";
 import { FrameWriter } from "./frameWriter";
 import { sampleField, type MultiviewField } from "./multiview";
 import {
@@ -22,7 +23,7 @@ const frameArcs = Float64Array.from(
 export function placeBdCluster(
   out: Uint8Array,
   cluster: number,
-  geometry: BluRayTrackGeometry,
+  geometry: BluRayTrackGeometry | ReturnType<typeof fittedSpiral>,
   field: MultiviewField,
   compressed: boolean,
   start: number,
@@ -31,15 +32,24 @@ export function placeBdCluster(
   writer = new FrameWriter({ bright: field.cell.carrier.bytes, dark: field.cell.filler.bytes }),
   firstPsn?: number,
 ) {
-  const r0 = geometry.radiusAtArc(cluster * geometry.clusterLengthMm).radiusMm;
-  const theta0 = -(r0 - geometry.r0) / geometry.b;
+  const standard = "b" in geometry ? geometry : undefined;
+  const r0 = standard ? standard.radiusAtArc(cluster * standard.clusterLengthMm).radiusMm : 0;
+  const theta0 = standard ? -(r0 - standard.r0) / standard.b : 0;
   const scale = (field.rMaxMm - field.rMinMm) / (end - start);
   for (let frame = 0; frame < frames; frame++) {
     const ds = frameArcs[frame];
-    const turn = (2 * ds) / (r0 + Math.sqrt(r0 * r0 + 2 * geometry.b * ds));
-    const r = r0 + geometry.b * turn;
+    let r: number, theta: number;
+    if (standard) {
+      const turn = (2 * ds) / (r0 + Math.sqrt(r0 * r0 + 2 * standard.b * ds));
+      r = r0 + standard.b * turn;
+      theta = theta0 - turn;
+    } else {
+      const point = geometry.locateSector(cluster * 32 + ds / geometry.sectorLengthMm);
+      r = point.radiusMm;
+      theta = point.thetaRad;
+    }
     const design = compressed ? field.rMinMm + (r - start) * scale : r;
-    error += sampleField(field, design, theta0 - turn);
+    error += sampleField(field, design, theta);
     const lit = error >= 0.5;
     if (lit) error--;
     writer.frames[frame] = lit ? 255 : 0;

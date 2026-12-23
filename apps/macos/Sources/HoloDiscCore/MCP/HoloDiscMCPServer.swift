@@ -982,7 +982,7 @@ public actor HoloDiscMCPServer {
         let project = doc.project
 
         let plan = try await Task.detached(priority: .userInitiated) { () -> HybridISOPlan in
-            let field = AnimationComposer.compose(project, options: .burnMaster)
+            let field = AnimationComposer.compose(project, options: .burn(project.discFormat))
             let writer = try HybridISOWriter(project: project, field: field)
             try writer.write(to: isoURL)
             return writer.plan
@@ -1050,13 +1050,15 @@ public actor HoloDiscMCPServer {
         }
 
         var writer = try await Task.detached(priority: .userInitiated) { () -> HybridISOWriter in
-            let field = AnimationComposer.compose(project, options: dryRun ? .interactive : .burnMaster)
+            let field = AnimationComposer.compose(project, options: dryRun ? .interactive : .burn(project.discFormat))
             return try HybridISOWriter(project: project, field: field)
         }.value
         writer.selectedDisc = selectedDisc
 
         let simulatedMBs: Double? = dryRun ? 8000.0 : nil
-        let stream = await burner.burn(.writer(writer), drive: drive, speed: speed, simulatedMBs: simulatedMBs)
+        let stream = await burner.burn(.writer(writer), drive: drive,
+                                       // CDs always use the highest speed the drive offers.
+                                       speed: project.discFormat == .cdr700 ? .max : speed, simulatedMBs: simulatedMBs)
         var last: BurnProgress?
         for await progress in stream {
             last = progress

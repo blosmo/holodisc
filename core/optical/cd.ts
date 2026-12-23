@@ -1,3 +1,4 @@
+import { fittedSpiral, type SpiralFit } from "./mediaStock";
 import { BYTES_PER_SECTOR, SECTORS_PER_CLUSTER } from "./params";
 
 export const CD_INNER_RADIUS_MM = 25;
@@ -13,6 +14,10 @@ const NOMINAL_TRACK_PITCH_UM = 1.6;
 const RECORDER_PHASE_COUNT = 6;
 
 export interface CdCalibration {
+  encoding?: "balanced-v1";
+  /** Leaves a thin band of ordinary data. See plainRingCluster. */
+  plainRing?: boolean;
+  stock?: SpiralFit;
   trackPitchUm?: number;
   sectorTrackLengthMm?: number;
   /** ECMA-130 §16 sector start at frame byte 4n, where n is 0–5. */
@@ -49,6 +54,15 @@ function phaseDelays(phase: number): Uint16Array {
 }
 
 export function createCdGeometry(calibration: CdCalibration = {}) {
+  if (calibration.stock) {
+    if (calibration.stock.format !== "cdr700" || calibration.trackPitchUm !== undefined ||
+        calibration.sectorTrackLengthMm !== undefined) throw Error("Incompatible CD stock or overrides");
+    const recorderPhase = calibration.recorderPhase ?? 0;
+    phaseDelays(recorderPhase);
+    const spiral = fittedSpiral(calibration.stock);
+    return { ...spiral, recorderPhase,
+      locateFrame: (frame: number) => spiral.locateSector((frame + 0.5) / FRAMES_PER_SECTOR) };
+  }
   const b = (calibration.trackPitchUm ?? NOMINAL_TRACK_PITCH_UM) / 1000 / (2 * Math.PI);
   if (!Number.isFinite(b) || b <= 0) throw new RangeError("CD track pitch must be finite and positive");
   // Without a measured sector length, fit the data band at the calibrated pitch.
@@ -95,13 +109,31 @@ export function cdClusterTargets(lba: number, shearTrimDeg: number,
   });
 }
 
-export function writeCdPayload(target: Uint8Array, sectorInCluster: number, cluster: Uint8Array, recorderPhase = 0): void {
+export function unmaskCdSector(sector: Uint8Array, output: Uint8Array) {
+  for (let i=0; i<BYTES_PER_SECTOR; i++) output[i]=sector[i]^mask[i+4];
+}
+
+// One decorrelated symbol per eight payload bytes. Address by sector so
+// independent cluster renders reproduce the same bytes in any order.
+export function balanceCdSector(lba: number, sector: Uint8Array) {
+  if (!Number.isInteger(lba) || lba < 0 || lba >= 359840 || sector.length !== 2048)
+    throw Error("Invalid CD sector");
+  for(let i=0;i<2048;i+=8){
+    let h = Math.imul(lba * 256 + i / 8 + 1, 0x9e3779b9);
+    h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+    h ^= h >>> 13;
+    sector[i + (h & 7)] = h >>> 24;
+  }
+}
+
+export function writeCdPayload(target: Uint8Array, sectorInCluster: number, cluster: Uint8Array, recorderPhase = 0, balancedClusterLba?: number): void {
   const delay = phaseDelays(recorderPhase);
   const sourceFrame = sectorInCluster * FRAMES_PER_SECTOR;
   const destByte = sectorInCluster * BYTES_PER_SECTOR;
   for (let i = 0; i < BYTES_PER_SECTOR; i++) {
     cluster[destByte + i] = target[sourceFrame + delay[i]] ^ mask[i + 4];
   }
+  if (balancedClusterLba !== undefined) balanceCdSector(balancedClusterLba + sectorInCluster, cluster.subarray(destByte,destByte+BYTES_PER_SECTOR));
 }
 
 export function sampleCdCalibrationSpoke(radiusMm: number, thetaRad: number): number {
@@ -109,4 +141,16 @@ export function sampleCdCalibrationSpoke(radiusMm: number, thetaRad: number): nu
   const step = Math.PI / 6;
   const center = Math.round(thetaRad / step) * step;
   return Math.abs(thetaRad - center) * radiusMm < 0.3 ? 1 : 0;
+}
+
+/** Sectors kept plain when `plainRing` is on. Whole 64 KiB clusters, near a radius of 39 mm. */
+export const PLAIN_RING = [112000, 121024] as const;
+export const inPlainRing = (lba: number) => lba >= PLAIN_RING[0] && lba < PLAIN_RING[1];
+/** Repeatable pseudo-random data for one cluster. Rust and Swift write the same bytes. */
+export function plainRingCluster(lba: number, block: Uint8Array) {
+  let x = (lba ^ 0x9e3779b9) >>> 0;
+  for (let i = 0; i < block.length; i++) {
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    block[i] = x >>> 24;
+  }
 }

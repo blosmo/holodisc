@@ -413,6 +413,15 @@ export function parseMeshFile(fileName: string, buffer: ArrayBuffer): { mesh: Me
 }
 
 /** Rasterize an uploaded PNG/JPG/WebP/SVG into a normalized luminance/alpha grid for 2D relief layers. */
+/** Half the size of a picture in mm. As on the Mac, a bigger zoom means a bigger picture, and at 1 the short
+ * side fills the printable width. A ring picture's long side is twice its scale. */
+function pictureHalfMm(layer: StudioLayer, width = 1, height = 1): [number, number] {
+  const unit = layer.fillMode === "cover"
+    ? (58 * Math.max(0.25, layer.coverZoom)) / Math.min(width, height)
+    : Math.max(2, layer.scale) / Math.max(width, height);
+  return [width * unit, height * unit];
+}
+
 export async function rasterizeImageDataUrl(
   dataUrl: string,
   maxSide = 256,
@@ -851,6 +860,7 @@ export function composeWallOverviewSurface(
       const iw = layer.imageWidth;
       const ih = layer.imageHeight;
       const tintCode = TINT_HUE_BIAS[layer.spectralTint] ?? 0;
+      const [halfW, halfH] = pictureHalfMm(layer, iw, ih);
       const instances = placedInstances(layer);
       for (const inst of instances) {
         const rotRad = ((layer.rotationDeg + (inst.groupRotationDeg ?? 0)) * Math.PI) / 180;
@@ -864,22 +874,20 @@ export function composeWallOverviewSurface(
             let u: number;
             let v: number;
             if (layer.fillMode === "cover") {
-              const halfSpan = 58.0 / Math.max(0.25, layer.coverZoom);
               const dx = xMm - layer.coverOffsetXMm;
               const dy = yMm - layer.coverOffsetYMm;
               const rx = dx * cosR - dy * sinR;
               const ry = dx * sinR + dy * cosR;
-              u = (rx / halfSpan + 1) * 0.5;
-              v = (1 - ry / halfSpan) * 0.5;
+              u = (rx / halfW + 1) * 0.5;
+              v = (1 - ry / halfH) * 0.5;
             } else {
               const ca = (inst.angleDeg * Math.PI) / 180;
               const dx = xMm - layer.radiusMm * Math.cos(ca);
               const dy = yMm - layer.radiusMm * Math.sin(ca);
               const rx = dx * cosR - dy * sinR;
               const ry = dx * sinR + dy * cosR;
-              const s = Math.max(2, layer.scale);
-              u = (rx / s + 1) * 0.5;
-              v = (1 - ry / s) * 0.5;
+              u = (rx / halfW + 1) * 0.5;
+              v = (1 - ry / halfH) * 0.5;
             }
             if (inst.mirrorX) u = 1 - u;
             if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
@@ -1113,6 +1121,7 @@ export function composeStudioField(
             ))
           : normalGrid;
 
+        const [halfW, halfH] = pictureHalfMm(layer);
         const rotRad = (layer.rotationDeg * Math.PI) / 180;
         const cosR = Math.cos(-rotRad);
         const sinR = Math.sin(-rotRad);
@@ -1128,13 +1137,12 @@ export function composeStudioField(
             let u: number;
             let v: number;
             if (layer.fillMode === "cover") {
-              const halfSpan = 58.0 / Math.max(0.25, layer.coverZoom);
               const dx = xMm - layer.coverOffsetXMm;
               const dy = yMm - layer.coverOffsetYMm;
               const rx = dx * cosR - dy * sinR;
               const ry = dx * sinR + dy * cosR;
-              u = (rx / halfSpan + 1) * 0.5;
-              v = (1 - ry / halfSpan) * 0.5;
+              u = (rx / halfW + 1) * 0.5;
+              v = (1 - ry / halfH) * 0.5;
             } else {
               const ca = (inst.angleDeg * Math.PI) / 180;
               const cxMm = layer.radiusMm * Math.cos(ca);
@@ -1149,9 +1157,8 @@ export function composeStudioField(
               const so = Math.sin(-orient);
               const rx = dx * co - dy * so;
               const ry = dx * so + dy * co;
-              const s = Math.max(2, layer.scale);
-              u = (rx / s + 1) * 0.5;
-              v = (1 - ry / s) * 0.5;
+              u = (rx / halfW + 1) * 0.5;
+              v = (1 - ry / halfH) * 0.5;
             }
 
             if (u < 0 || u >= 1 || v < 0 || v >= 1) continue;
@@ -1274,8 +1281,7 @@ export function composeStudioField(
       const ih = layer.imageHeight;
       const imageAlpha = layer.imageAlpha;
       const imageLuma = layer.imageLuma;
-      const coverHalfSpan = 58.0 / Math.max(0.25, layer.coverZoom);
-      const ringScale = Math.max(2, layer.scale);
+      const [halfW, halfH] = pictureHalfMm(layer, iw, ih);
       const threshold = layer.imageThreshold ?? 0.08;
       // Stereo / Motion preview parallax (only when `viewTiltDeg` ≠ 0): the texel seen at P on a view tilted by τ
       // sits at Q = P − ĥ·z(Q)·tan(τ)·1.6 (ĥ = the bin's projection axis). Start from the mid-relief height, then
@@ -1303,15 +1309,15 @@ export function composeStudioField(
             const dy = yMm - layer.coverOffsetYMm;
             const rx = dx * cosR - dy * sinR;
             const ry = dx * sinR + dy * cosR;
-            u = (rx / coverHalfSpan + 1) * 0.5;
-            v = (1 - ry / coverHalfSpan) * 0.5;
+            u = (rx / halfW + 1) * 0.5;
+            v = (1 - ry / halfH) * 0.5;
           } else {
             const dx = xMm - ringCenterX;
             const dy = yMm - ringCenterY;
             const rx = dx * cosR - dy * sinR;
             const ry = dx * sinR + dy * cosR;
-            u = (rx / ringScale + 1) * 0.5;
-            v = (1 - ry / ringScale) * 0.5;
+            u = (rx / halfW + 1) * 0.5;
+            v = (1 - ry / halfH) * 0.5;
           }
           if (inst.mirrorX) u = 1 - u;
           if (u < 0 || u >= 1 || v < 0 || v >= 1) return -1;
@@ -1346,10 +1352,12 @@ export function composeStudioField(
             const a = imageAlpha[idx2] / 255;
             const rawL = imageLuma[idx2] / 255;
             const l = layer.imageInvert ? 1 - rawL : rawL;
-            const val = a * (0.25 + 0.75 * l);
+            // A CD shows the picture itself, so black stays dark. Relief needs a floor to keep its shape.
+            const val = isCdEtching ? a * l : a * (0.25 + 0.75 * l);
             if (val > threshold) {
               const off = ri * angularBins + ai;
-              if (val >= brightness[off]) {
+              // On a CD the upper picture covers what is below it, as on the Mac.
+              if (isCdEtching || val >= brightness[off]) {
                 brightness[off] = Math.min(1, val);
                 tintMap[off] = tintCode;
                 const reliefH = layer.imageReliefHeightMm ?? 3.0;

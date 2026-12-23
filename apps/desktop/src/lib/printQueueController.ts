@@ -4,7 +4,7 @@ import {
   type BurnProgress, type BurnSpeed, type DiscProbe, type OpticalDrive,
 } from "../tauriBridge";
 import {
-  identifiedDrive, selectedForJob, printJob, PrintQueue, queueLimit, type PrintJob, type PrintQueueControls,
+  identifiedDrive, selectedForJob, printJob, PrintQueue, queueLimit, type PrintAttempt, type PrintQueueControls,
 } from "./printQueue";
 import type { StudioImage } from "./studioBurn";
 
@@ -12,11 +12,12 @@ type Options = {
   drive?: OpticalDrive;
   probe: DiscProbe | null;
   image: StudioImage | null;
+  originalDoc: StudioImage["doc"];
   speed: BurnSpeed;
   ejectAfter: boolean;
   paused: boolean;
   busy: () => boolean;
-  submit: (job: PrintJob, probe: DiscProbe | null) => Promise<BurnProgress | undefined>;
+  submit: (job: PrintAttempt, probe: DiscProbe | null) => Promise<BurnProgress | undefined>;
   report: (error: unknown) => void;
 };
 
@@ -79,9 +80,10 @@ export function usePrintQueue(options: Options): PrintQueueControls & { ejected:
     jobs: queue.jobs, auto: queue.auto, activeId: queue.activeId, countdown: queue.countdown,
     status: head?.copying ? "Copying files…" : queue.status || (head && !selected ? "Select the queued drive." : ""),
     canAdd: !addHint, addHint, canPrint, canAuto: !autoHint, autoHint,
-    add(sheetSpeed, sheetProfile) {
+    add(settings) {
       if (addHint || !image || !drive) return false;
-      const job = printJob(String(++sequence.current), image, drive, probe, speed, ejectAfter, sheetSpeed, sheetProfile);
+      const job = printJob(String(++sequence.current), image, drive, probe, speed, ejectAfter, settings);
+      job.originalDoc = options.originalDoc;
       if (!queue.add(job)) return false;
       if (job.copying) {
         void snapshotQueueFiles(job.diskMixtapeFiles).then(({ token, files }) => {

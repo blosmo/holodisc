@@ -15,10 +15,20 @@ struct LaserBurnMetalView: NSViewRepresentable {
     var isPreparing: Bool
     var isVirtual: Bool
     var format: DiscFormat
+    /// Set while the drive measures a finished disc: the laser and the pickup are gone, the disc turns slowly.
+    var readback: Readback?
+
+    enum Readback {
+        /// Show the finished `field`.
+        case field
+        /// Nobody knows what is on the disc, so show an even one.
+        case plain
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     private var voiceOverLabel: String {
+        if readback != nil { return DiscSetupCopy.measuring }
         let medium = switch format {
         case .bdr25: "Blu-ray"
         case .dvdr47: "DVD-R"
@@ -66,7 +76,8 @@ struct LaserBurnMetalView: NSViewRepresentable {
             radialMap: radialMap,
             isPreparing: isPreparing,
             isVirtual: isVirtual,
-            useRedLaser: format != .bdr25
+            useRedLaser: format != .bdr25,
+            readback: readback
         )
     }
 
@@ -84,7 +95,7 @@ struct LaserBurnMetalView: NSViewRepresentable {
         var laserIntensity: Float
         var completionPulse: Float
         var headAngleRad: Float
-        var stageCode: Int32      // 0 = preparing/calibrating, 1 = writing, 2 = finalizing, 3 = completed, 4 = stopped
+        var stageCode: Int32      // 0 = preparing/calibrating, 1 = writing, 2 = finalizing, 3 = completed, 4 = stopped, 5 = readback without laser or pickup
         var reduceMotion: Int32
         var isDvd: Int32          // Red DVD/CD simulation or blue Blu-ray. Keep the existing MSL layout.
         var cameraYaw: Float      // azimuth orbit around +Z (radians)
@@ -259,7 +270,8 @@ struct LaserBurnMetalView: NSViewRepresentable {
             radialMap: DiscRadialMap,
             isPreparing: Bool,
             isVirtual: Bool,
-            useRedLaser: Bool
+            useRedLaser: Bool,
+            readback: Readback?
         ) {
             if fieldVersion != uploadedFieldVersion {
                 uploadField(field, version: fieldVersion)
@@ -272,6 +284,12 @@ struct LaserBurnMetalView: NSViewRepresentable {
             innerRadiusMm = Float(radialMap.coveredRadiusMm.lowerBound)
             outerRadiusMm = Float(radialMap.coveredRadiusMm.upperBound)
 
+            if let readback {
+                stageCode = 5
+                targetWrittenRadiusMm = readback == .field ? outerRadiusMm : 0
+                smoothWrittenRadiusMm = targetWrittenRadiusMm
+                return
+            }
             if isPreparing || progress == nil {
                 stageCode = 0
                 targetWrittenRadiusMm = innerRadiusMm
@@ -394,7 +412,7 @@ struct LaserBurnMetalView: NSViewRepresentable {
                 case 0: return 1.15
                 case 1: return min(4.8, max(1.9, 3.2 / radialRatio))
                 case 2: return 1.6
-                case 3: return 0.42
+                case 3, 5: return 0.42
                 default: return 0.0
                 }
             }()
@@ -686,7 +704,7 @@ struct LaserBurnMetalView: NSViewRepresentable {
                         + glassCoat * 0.72;
 
                     // Target burn band boundary subtle guide ring
-                    float targetEdge = exp(-abs(r - u.outerRadiusMm) * 5.5) * 0.20;
+                    float targetEdge = u.stageCode == 5 ? 0.0 : exp(-abs(r - u.outerRadiusMm) * 5.5) * 0.20;
                     blankDye += float3(0.24, 0.36, 0.68) * targetEdge;
 
                     // Written hologram diffraction zone (r inside inner..writtenRadiusMm)
@@ -852,7 +870,8 @@ struct LaserBurnMetalView: NSViewRepresentable {
             float2 sledP = float2(dot(p, headDir), dot(p, perpDir));
 
             // Twin stainless guide rails (r = 22..68 mm, offset +/- 4.2 mm)
-            if (sledP.x > 21.5 && sledP.x < 68.0) {
+            bool hasPickup = u.stageCode != 5;
+            if (hasPickup && sledP.x > 21.5 && sledP.x < 68.0) {
                 float railDist = min(abs(sledP.y - 4.2), abs(sledP.y + 4.2));
                 float railMask = smoothstep(0.85, 0.45, railDist);
                 if (railMask > 0.001) {
@@ -866,7 +885,7 @@ struct LaserBurnMetalView: NSViewRepresentable {
             // Translating optical pickup carriage centered at writtenRadiusMm
             float2 carriageP = sledP - float2(u.writtenRadiusMm, 0.0);
             float carriageSDF = sdRoundBox(carriageP, float2(5.4, 5.8), 1.6);
-            float carriageMask = smoothstep(0.35, -0.35, carriageSDF);
+            float carriageMask = hasPickup ? smoothstep(0.35, -0.35, carriageSDF) : 0.0;
             if (carriageMask > 0.001) {
                 float bevel = smoothstep(-0.3, -1.6, carriageSDF);
                 float3 chassis = mix(float3(0.22, 0.25, 0.34), float3(0.085, 0.095, 0.135), bevel);
@@ -882,8 +901,8 @@ struct LaserBurnMetalView: NSViewRepresentable {
 
             // Objective lens barrel & glowing laser-colored aperture right over the active track
             float lensR = length(carriageP);
-            float lensRim = smoothstep(2.9, 2.5, lensR) * smoothstep(1.5, 1.9, lensR);
-            float lensGlass = smoothstep(1.85, 1.45, lensR);
+            float lensRim = hasPickup ? smoothstep(2.9, 2.5, lensR) * smoothstep(1.5, 1.9, lensR) : 0.0;
+            float lensGlass = hasPickup ? smoothstep(1.85, 1.45, lensR) : 0.0;
             if (lensRim > 0.001) {
                 col = mix(col, float3(0.32, 0.36, 0.46), lensRim * 0.92);
             }

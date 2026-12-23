@@ -359,6 +359,7 @@ public enum HybridISOError: Error, LocalizedError, Equatable {
     case exceedsLayer(clusters: Int)
     case mediaShort(String)
     case invalidMediaFile(String)
+    case profileMismatch(String)
 
     public var errorDescription: String? {
         switch self {
@@ -366,6 +367,7 @@ public enum HybridISOError: Error, LocalizedError, Equatable {
         case .exceedsLayer(let c): "\(c) clusters exceed the single-layer disc capacity."
         case .mediaShort(let name): "“\(name)” changed size while streaming."
         case .invalidMediaFile(let reason): "Invalid media file: \(reason)."
+        case .profileMismatch(let name): "The disc pack “\(name)” is for another kind of disc."
         }
     }
 }
@@ -386,11 +388,56 @@ public struct HybridISOWriter: Sendable {
     public let field: HologramField
     public let createdAt: Date
     let cdCalibration: CD.Calibration
+    /// The measured track for a DVD burn. Nil keeps the nominal geometry and the carrier ladder.
+    let dvdSpiral: FittedSpiral?
+    /// The person's disc profile, when this image was made for one.
+    public let discProfile: DiscProfile?
     /// Pre-built metadata sectors keyed by LBA.
     let metadata: [Int: [UInt8]]
 
     public init(project: DiscProject, field: HologramField, createdAt: Date = Date(),
                 cdCalibration: CD.Calibration = CD.nominalCalibration) throws {
+        try self.init(project: project, field: field, createdAt: createdAt, cdCalibration: cdCalibration,
+                      dvdSpiral: nil, discProfile: nil, exactRadii: false)
+    }
+
+    /// An image for one measured pack of discs: its track geometry and the balanced symbols.
+    /// The profile's twist replaces the project's own trim.
+    public init(project: DiscProject, field: HologramField, createdAt: Date = Date(),
+                discProfile: DiscProfile) throws {
+        let profile = try discProfile.checked()
+        guard profile.format.discFormat == project.discFormat else {
+            throw HybridISOError.profileMismatch(profile.name)
+        }
+        var project = project
+        project.spiralShearTrimDeg = 0
+        let spiral = try FittedSpiral.cached(profile.fit)
+        var calibration = CD.nominalCalibration
+        if profile.format == .cd {
+            calibration = CD.Calibration(spiral: spiral, plainRing: profile.plainRing)
+        }
+        try self.init(project: project, field: field, createdAt: createdAt, cdCalibration: calibration,
+                      dvdSpiral: profile.format == .dvd ? spiral : nil, discProfile: profile,
+                      exactRadii: project.drawsTrueSize(profile))
+    }
+
+    /// The setup test disc: four plain rings over the whole disc. Rings look the same with any
+    /// track geometry, so the nominal one is enough.
+    public static func setupDisc(_ format: DiscProfile.Format, plainRing: Bool,
+                                 createdAt: Date = Date()) throws -> HybridISOWriter {
+        let project = DiscProject(title: "DISC SETUP", views: 1, discSpan: .full, renderStyle: .crispHologram,
+                                  mediaPreset: format == .cd ? .cdR700 : .dvdR47)
+        var calibration = CD.Calibration(encoding: .balancedV1)
+        calibration.plainRing = plainRing
+        let dvd = format == .cd ? nil : try FittedSpiral(SpiralFit(
+            format: .dvdr47, sectors: DVD.sectorsPerLayer, sectorLengthMm: DiscProfile.Format.dvd.sectorLengthMm,
+            inner: DVD.innerRadiusMm, outer: DVD.outerRadiusMm, pitch: [0, 0, 0]))
+        return try HybridISOWriter(project: project, field: DiscProfile.setupRingField(format), createdAt: createdAt,
+                                   cdCalibration: calibration, dvdSpiral: dvd, discProfile: nil, exactRadii: true)
+    }
+
+    private init(project: DiscProject, field: HologramField, createdAt: Date, cdCalibration: CD.Calibration,
+                 dvdSpiral: FittedSpiral?, discProfile: DiscProfile?, exactRadii: Bool) throws {
         for media in project.mediaFiles {
             guard media.url.isFileURL else {
                 throw HybridISOError.invalidMediaFile("“\(media.discPath)” must be a local file URL")
@@ -406,9 +453,12 @@ public struct HybridISOWriter: Sendable {
         self.field = field
         self.createdAt = createdAt
         self.cdCalibration = cdCalibration
+        self.dvdSpiral = dvdSpiral
+        self.discProfile = discProfile
         let trimsOuterMargin = project.trimUnusedOuterMargin && project.discSpan == .full
         let activeOuter = trimsOuterMargin ? field.activeOuterRadiusMm() : nil
-        let total = project.discClusters(activeOuterRadiusMm: activeOuter, cdCalibration: cdCalibration)
+        let total = project.discClusters(activeOuterRadiusMm: activeOuter, cdCalibration: cdCalibration,
+                                         dvdSpiral: dvdSpiral)
         guard total <= project.discFormat.clustersPerLayer else { throw HybridISOError.exceedsLayer(clusters: total) }
         let totalSectors = total * BD.sectorsPerCluster
         let hasMedia = !project.mediaFiles.isEmpty
@@ -467,7 +517,7 @@ public struct HybridISOWriter: Sendable {
             entries.append(.init(discPath: f.name, lba: f.lba, sizeBytes: f.sizeBytes, mediaIndex: nil))
         }
         let map = project.radialMap(metadataClusters: metadataClusters, activeOuterRadiusMm: activeOuter,
-                                    cdCalibration: cdCalibration)
+                                    cdCalibration: cdCalibration, dvdSpiral: dvdSpiral, exactRadii: exactRadii)
         plan = HybridISOPlan(
             volumeId: Self.volumeIdentifier(project.title), totalClusters: total, metadataEndLBA: layout.end,
             dataStartLBA: dataStart, mediaStartLBA: mediaStart, mediaEndLBA: mediaStart.map { $0 + mediaSectors },
@@ -480,6 +530,14 @@ public struct HybridISOWriter: Sendable {
     static func volumeIdentifier(_ title: String) -> String {
         let id = DirectoryTree.isoBase(title, maxLength: 32)
         return id.isEmpty ? "HOLODISC" : id
+    }
+
+    var dvdProfilePlan: DVDProfilePlan? {
+        dvdSpiral.map {
+            DVDProfilePlan(field: field, spiral: $0,
+                           rows: plan.usesDirectPhysicalRadius ? field.rMinMm...field.rMaxMm : plan.radialMap.coveredRadiusMm,
+                           artwork: plan.radialMap.hologramRange)
+        }
     }
 
     /// Metadata sector at `lba` (nil when the sector is data or pattern).
@@ -1326,6 +1384,7 @@ final class ParallelClusterPipeline: @unchecked Sendable {
     private let writer: HybridISOWriter
     private let lut: PreparedFieldLUT?
     private let cdPlan: CDEtchingPlan?
+    private let dvdPlan: DVDProfilePlan?
     private let media: [MediaExtent]
     private let metadataMaxLBA: Int
     private let mediaMinLBA: Int
@@ -1361,6 +1420,7 @@ final class ParallelClusterPipeline: @unchecked Sendable {
         self.mediaMinLBA = sortedMedia.first?.start ?? Int.max
         self.mediaMaxLBA = sortedMedia.last.map { $0.start + $0.sectors - 1 } ?? -1
 
+        self.dvdPlan = writer.dvdProfilePlan
         if writer.project.discFormat == .cdr700 {
             self.cdPlan = CDEtchingPlan(writer: writer)
             self.lut = nil
@@ -1460,6 +1520,11 @@ final class ParallelClusterPipeline: @unchecked Sendable {
                 for i in 0..<count {
                     cdPlan.render(cluster: nextCluster + i, mask: holoMasks[i],
                                   into: dstBytes.advanced(by: i * BD.payloadBytesPerCluster))
+                }
+            } else if let dvdPlan {
+                for i in 0..<count {
+                    dvdPlan.render(cluster: nextCluster + i, mask: holoMasks[i],
+                                   into: dstBytes.advanced(by: i * BD.payloadBytesPerCluster))
                 }
             } else if writer.project.discFormat == .dvdr47 {
                 // Native DVD-R / DVD+R (ECMA-267) sequential 32-sector optical encoder using
@@ -1813,6 +1878,11 @@ public final class ClusterStream {
             out.withUnsafeMutableBufferPointer {
                 CDEtchingPlan(writer: writer).render(cluster: c, mask: mask, into: $0.baseAddress!)
             }
+        } else if anyHolo, let dvdPlan = writer.dvdProfilePlan {
+            let mask = isHolo.enumerated().reduce(UInt32(0)) { result, entry in
+                entry.element ? result | (1 << UInt32(entry.offset)) : result
+            }
+            out.withUnsafeMutableBufferPointer { dvdPlan.render(cluster: c, mask: mask, into: $0.baseAddress!) }
         } else if anyHolo {
             var plain = [UInt8](repeating: filler, count: BD.payloadBytesPerCluster)
             let twoPi = 2 * Double.pi

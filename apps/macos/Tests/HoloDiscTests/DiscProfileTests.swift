@@ -1,0 +1,308 @@
+import CryptoKit
+import Foundation
+import Testing
+@testable import HoloDiscCore
+
+/// `apps/holodisc` here. In the public repository the shared files sit one folder higher.
+private let shared: URL = {
+    var root = URL(fileURLWithPath: #filePath)
+    for _ in 0..<4 { root.deleteLastPathComponent() }
+    if !FileManager.default.fileExists(atPath: root.appending(path: "core/schema").path) { root.deleteLastPathComponent() }
+    return root
+}()
+private let goldenURL = shared.appending(path: "core/schema/fixtures/disc-profiles.json")
+private let stocksURL: URL = {
+    let here = shared.appending(path: "src/bd/stockMeasurements.json")
+    return FileManager.default.fileExists(atPath: here.path) ? here
+        : shared.appending(path: "core/optical/stockMeasurements.json")
+}()
+
+private func product(_ slug: String) throws -> DiscProfile {
+    try #require(DiscProfile.library.first { $0.id == "library:\(slug)" })
+}
+
+/// Eight wide wedges between 30 and 53 mm, with solid rings outside them. `wedges()` in discProfiles.test.ts.
+private func wedges(_ format: DiscProfile.Format) -> HologramField {
+    var field = HologramField.blank(radialBins: 330, angularBins: 960)
+    field.rMinMm = format == .cd ? 25 : 24
+    field.rMaxMm = 58
+    for i in 0..<330 {
+        let r = field.rMinMm + (Double(i) + 0.5) / 330 * (field.rMaxMm - field.rMinMm)
+        for j in 0..<960 where r < 30 || r > 53 || (j / 60) % 2 == 0 {
+            field.brightness[i * 960 + j] = 1
+            field.layerIndex[i * 960 + j] = 0
+        }
+    }
+    return field
+}
+
+@Suite("Disc profiles")
+struct DiscProfileTests {
+    private struct Golden: Decodable {
+        struct Position: Decodable { let sector, radiusMm, thetaRad: Double }
+        let profile: DiscProfile
+        let clusters: Int
+        let positions: [Position]
+        let hashes: [String: String]
+    }
+
+    @Test func matchesTheFileEveryPlatformIsTestedAgainst() throws {
+        let cases = try JSONDecoder().decode([Golden].self, from: Data(contentsOf: goldenURL))
+        #expect(cases.map(\.profile.format) == [.cd, .dvd])
+        for golden in cases {
+            let profile = try golden.profile.checked()
+            let spiral = try FittedSpiral(profile.fit)
+            for expected in golden.positions {
+                let actual = spiral.locate(sector: expected.sector)
+                #expect(abs(actual.radius - expected.radiusMm) < 1e-9, "\(profile.name) radius at \(expected.sector)")
+                #expect(abs(actual.theta - expected.thetaRad) < 1e-7, "\(profile.name) angle at \(expected.sector)")
+            }
+
+            let field = wedges(profile.format)
+            let rows = field.rMinMm...field.rMaxMm
+            let cd = CDEtchingPlan(field: field, calibration: profile.format == .cd
+                                   ? CD.Calibration(spiral: spiral, plainRing: profile.plainRing) : CD.nominalCalibration,
+                                   covered: rows, directPhysical: true, artwork: 0..<golden.clusters)
+            let dvd = DVDProfilePlan(field: field, spiral: spiral, rows: rows, artwork: 0..<golden.clusters)
+            #expect(golden.hashes.count == 4)
+            for (key, expected) in golden.hashes {
+                let cluster = try #require(Int(key))
+                var bytes = [UInt8](repeating: 0, count: BD.payloadBytesPerCluster)
+                bytes.withUnsafeMutableBufferPointer { output in
+                    if profile.format == .cd { cd.render(cluster: cluster, mask: .max, into: output.baseAddress!) }
+                    else { dvd.render(cluster: cluster, mask: .max, into: output.baseAddress!) }
+                }
+                let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+                #expect(hash == expected, "\(profile.name) cluster \(cluster)")
+            }
+        }
+    }
+
+    @Test(arguments: [DiscProfile.Format.cd, .dvd])
+    func streamAndReferenceEncodeTheSameProfileDisc(_ format: DiscProfile.Format) throws {
+        var profile = try product(format == .cd ? "maxell-cd-r-700" : "tyg03")
+        profile.twistDeg = 3
+        var project = DiscProject.starter()
+        project.mediaPreset = format == .cd ? .cdR700 : .dvdR47
+        project.discSpan = .lab
+        // The profile replaces the project's own trim.
+        project.spiralShearTrimDeg = 20
+        let writer = try HybridISOWriter(project: project, field: wedges(format),
+                                         createdAt: Date(timeIntervalSince1970: 1_796_000_000), discProfile: profile)
+        #expect(writer.project.spiralShearTrimDeg == 0)
+        let stream = writer.makeClusterStream()
+        var index = 0
+        while let cluster = try stream.next(), index < 24 {
+            let expected = try ClusterStream.scalarReferenceCluster(writer: writer, clusterIndex: index)
+            #expect(Array(cluster.bytes) == expected, "cluster \(index)")
+            index += 1
+        }
+        #expect(index > 2)
+
+        project.mediaPreset = format == .cd ? .dvdR47 : .cdR700
+        #expect(throws: HybridISOError.self) {
+            _ = try HybridISOWriter(project: project, field: wedges(format), discProfile: profile)
+        }
+    }
+
+    @Test func libraryNamesEveryProductAndKeepsAnAmbiguousCodeAmbiguous() throws {
+        #expect(DiscProfile.library.count == 29)
+        for profile in DiscProfile.library { #expect(try profile.checked() == profile) }
+        #expect(try product("verbatim-dvd-plus-r-azo-43498").name == "Verbatim DVD+R AZO 43498")
+        #expect(try product("ritek-cd-rw-excellent-x").name == "Ritek CD-RW Excellent X")
+        #expect(try product("ritek-medical-aqua").hubCode == "RSD80M-00009 80")
+        #expect(DiscProfile.library(kind: "CD-R", mediaId: "97:26.66").count == 3)
+        #expect(DiscProfile.library(kind: "CD-R", mediaId: "97:99.99").isEmpty)
+        #expect(DiscProfile.library(kind: "DVD-R", mediaId: "").isEmpty)
+    }
+
+    @Test func libraryHoldsTheSharedMeasurements() throws {
+        let object = try JSONSerialization.jsonObject(with: Data(contentsOf: stocksURL))
+        let json = try #require(object as? [[Any]])
+        let rows = json.filter { ($0[1] as? String)?.hasPrefix("BD") == false }
+        #expect(rows.count == discLibraryRows.count)
+        for (row, own) in zip(rows, discLibraryRows) {
+            #expect(row[0] as? String == own.slug)
+            #expect(row[1] as? String == own.kind && row[2] as? String == own.mediaId && row[3] as? String == own.hub)
+            let numbers = try row[4...].map { try #require($0 as? NSNumber).doubleValue }
+            for (a, b) in zip(numbers, [Double(own.sectors), own.inner, own.outer] + own.pitch) {
+                #expect(abs(a - b) < 1e-12, "\(own.slug)")
+            }
+        }
+    }
+
+    @Test func offersOnlyProfilesThatCanFitTheInsertedDisc() throws {
+        var a = try product("maxell-cd-r-700"), other = try product("verbatim-azo-43438"), dvd = try product("tyg03")
+        a.id = "a"; a.measuredAt = "2026-12-01"
+        other.id = "c"; dvd.id = "d"
+        var b = a
+        b.id = "b"; b.measuredAt = "2026-12-20"
+        let all = [a, other, b, dvd]
+        #expect(DiscProfile.matching(all, format: .cd, kind: "CD-R", mediaId: "97:26:66").map(\.id) == ["b", "a"])
+        #expect(DiscProfile.matching(all, format: .cd).count == 3)
+        #expect(DiscProfile.matching([a, b], format: .dvd, kind: "DVD-R", mediaId: "TYG03").isEmpty)
+    }
+
+    @Test func refusesValuesThatNoDiscCouldHave() throws {
+        let good = try product("tyg03")
+        let changes: [(inout DiscProfile) -> Void] = [
+            { $0.name = " " }, { $0.name = String(repeating: "a", count: 81) }, { $0.id = "" }, { $0.innerMm = 30 },
+            { $0.outerMm = .nan }, { $0.twistDeg = 46 }, { $0.sectors = 1000 }, { $0.pitch = [0, 0] },
+            { $0.pitch = [0.06, 0, 0] }, { $0.kind = "CD-R" }, { $0.format = .cd },
+        ]
+        for (index, change) in changes.enumerated() {
+            var bad = good
+            change(&bad)
+            #expect(throws: DiscProfile.Invalid.self, "change \(index)") { _ = try bad.checked() }
+        }
+        for text in ["", "{}", "null", "[1]", #"{"version":2}"#] {
+            #expect(throws: DiscProfile.Invalid.self) { _ = try DiscProfile.importing(Data(text.utf8)) }
+        }
+        #expect(throws: DiscProfile.Invalid(reason: "This pack is for an unsupported disc type.")) {
+            _ = try DiscProfile.importing(Data(#"{"version":1,"format":"bdr"}"#.utf8))
+        }
+    }
+
+    @Test func exportsTheKeysOtherPlatformsReadAndImportsThemAgain() throws {
+        var profile = try product("maxell-cd-r-700")
+        profile.measuredAt = "2026-12-22T10:00:00Z"
+        profile.drive = "HL-DT-ST BD-RE BP71N"
+        profile.rmsDeg = 0.3
+        let data = try profile.exported()
+        let object = try JSONSerialization.jsonObject(with: data)
+        let keys = try #require(object as? [String: Any]).keys
+        #expect(Set(keys) == ["version", "id", "name", "format", "kind", "mediaId", "source", "sectors", "innerMm",
+                              "outerMm", "pitch", "twistDeg", "plainRing", "ringsSeen", "drive", "measuredAt", "rmsDeg"])
+        #expect(try DiscProfile.importing(data) == profile)
+    }
+
+    @Test func aMeasurementStaysUnconfirmedAndGetsThePlainRingOnTheBP71N() throws {
+        let maxell = try product("maxell-cd-r-700")
+        let result = DiscTimingResult(
+            fit: .init(sectors: maxell.sectors, sectorLengthMm: 16, inner: maxell.innerMm, outer: maxell.outerMm,
+                       pitch: maxell.pitch), rmsDeg: 0.3, positions: 30, kBps: 2822)
+        func measured(_ drive: String) throws -> DiscProfile {
+            try .measured(name: " Shelf pack ", format: .cd, kind: "CD-R", mediaId: "97:26.66", drive: drive, result: result)
+        }
+        let saved = try measured("HL-DT-ST BD-RE BP71N")
+        #expect(saved.name == "Shelf pack" && saved.source == .measured && saved.plainRing)
+        #expect(!saved.ringsSeen && saved.twistDeg == 0)
+        #expect(try !measured("Other drive").plainRing)
+        #expect(!DiscProfile.needsPlainRing(.dvd, drive: "BP71N"))
+    }
+
+    @Test func setupDiscIsFourPlainRingsOverTheWholeDisc() throws {
+        for format in DiscProfile.Format.allCases {
+            let field = DiscProfile.setupRingField(format)
+            #expect(field.angularBins == 1)
+            #expect(field.brightness[Int((29 - field.rMinMm) * 10)] == 1)
+            #expect(field.brightness[Int((33 - field.rMinMm) * 10)] == 0)
+            let writer = try HybridISOWriter.setupDisc(format, plainRing: false)
+            #expect(writer.plan.totalClusters == format.discFormat.clustersPerLayer)
+            #expect(writer.plan.usesDirectPhysicalRadius)
+        }
+    }
+
+    // MARK: Store
+
+    @Test func storeKeepsProfilesAndTheOneInUse() throws {
+        var store = DiscProfileStore()
+        var a = try product("maxell-cd-r-700"), b = a, dvd = try product("tyg03")
+        a.id = "a"; b.id = "b"; dvd.id = "d"
+        try store.save(a)
+        try store.save(b)
+        try store.save(dvd)
+        #expect(store.chosen(for: .cd)?.id == "b" && store.chosen(for: .dvd)?.id == "d")
+        store.choose("a", for: .cd)
+        store.choose("a", for: .dvd)
+        #expect(store.chosen(for: .cd)?.id == "a" && store.chosen(for: .dvd)?.id == "d")
+
+        a.twistDeg = 4
+        try store.update(a)
+        #expect(store.profiles.count == 3 && store.active(for: .cd, probe: nil)?.twistDeg == 4)
+        #expect(DiscProfileStore(data: store.data) == store)
+
+        a.innerMm = 5
+        #expect(throws: DiscProfile.Invalid.self) { try store.update(a) }
+        #expect(store.chosen(for: .cd)?.innerMm != 5)
+
+        store.choose(nil, for: .cd)
+        #expect(store.active(for: .cd, probe: nil) == nil)
+        store.choose("a", for: .cd)
+        store.delete("a")
+        #expect(store.chosen(for: .cd) == nil && store.profiles.map(\.id) == ["b", "d"])
+    }
+
+    @Test func storeSurvivesDamagedData() throws {
+        var good = try product("maxell-cd-r-700")
+        good.id = "good"
+        let record = String(decoding: try good.exported(), as: UTF8.self)
+        let text = #"{"profiles":[{"id":"bad"},7,"# + record + #"],"chosen":{"cdr700":"good","dvdr":null}}"#
+        let store = DiscProfileStore(data: Data(text.utf8))
+        #expect(store.profiles.map(\.id) == ["good"] && store.chosen(for: .cd)?.id == "good")
+        for broken in ["", "7", "{}", "nonsense"] { #expect(DiscProfileStore(data: Data(broken.utf8)).profiles.isEmpty) }
+        let wrongChoice = #"{"profiles":["# + record + #"],"chosen":{"dvdr":"good","cdr700":"gone"}}"#
+        let other = DiscProfileStore(data: Data(wrongChoice.utf8))
+        #expect(other.profiles.count == 1 && other.chosen(for: .cd) == nil && other.chosen(for: .dvd) == nil)
+    }
+
+    @Test func aDiscWithAnotherCodeNeverUsesTheLastProfile() throws {
+        var store = DiscProfileStore()
+        try store.save(product("maxell-cd-r-700"))
+        func probe(_ code: String?) throws -> DiscProbe {
+            try BurnSession(transport: VirtualBurnerTransport(mediaID: code, profile: MMCCDB.cdRProfile),
+                            pollInterval: 0).probe()
+        }
+        let (same, unknown, other) = (try probe("97:26.66"), try probe(nil), try probe("97:34.23"))
+        #expect(store.active(for: .cd, probe: same) != nil)
+        #expect(store.active(for: .cd, probe: unknown) != nil)
+        #expect(store.active(for: .cd, probe: other) == nil)
+        #expect(store.chosen(for: .cd) != nil)
+    }
+
+    /// The numbers a drive reports, and the type each one means. Same table as `discKind` on the desktop.
+    private static let kinds: [(UInt16, String)] = [
+        (0x09, "CD-R"), (0x0A, "CD-RW"), (0x11, "DVD-R"), (0x13, "DVD-RW"), (0x14, "DVD-RW"), (0x1A, "DVD+RW"), (0x1B, "DVD+R"),
+    ]
+
+    @Test func aProfileFitsOnlyItsOwnTypeOfDisc() throws {
+        for number in UInt16.min...0x00FF {
+            #expect(MMCCDB.recordableKind(number) == Self.kinds.first { $0.0 == number }?.1, "profile \(number)")
+        }
+        // The drive reports no code here, which is normal for a DVD. The type alone must decide.
+        var probe = try BurnSession(transport: VirtualBurnerTransport(profile: 0x1B), pollInterval: 0).probe()
+        #expect(probe.mediaID == nil)
+        for own in Set(Self.kinds.map(\.1)) {
+            var profile = try #require(DiscProfile.library.first { $0.kind == own })
+            profile.id = own
+            var store = DiscProfileStore()
+            try store.save(profile)
+            for (number, inserted) in Self.kinds {
+                probe.profile = number
+                let offered = store.matching(profile.format, probe: probe)
+                #expect(offered.isEmpty == (inserted != own), "\(own) profile, \(inserted) disc")
+                #expect((store.active(for: profile.format, probe: probe) != nil) == (inserted == own))
+            }
+            #expect(store.active(for: profile.format, probe: nil) == profile, "no disc yet")
+        }
+    }
+
+    @Test func aQueuedDesignKeepsItsProfileAndWaitsForTheRightDisc() throws {
+        let drive = OpticalDrive(id: 42, vendor: "Drive", product: "Writer", revision: "1", bsdName: nil,
+                                 interconnect: "USB", kind: .cd, isVirtual: false)
+        var probe = try BurnSession(transport: VirtualBurnerTransport(mediaID: "97:26.66", profile: MMCCDB.cdRProfile),
+                                    pollInterval: 0).probe()
+        probe.vendor = drive.vendor; probe.product = drive.product; probe.revision = drive.revision
+        var project = DiscProject.starter()
+        project.mediaPreset = .cdR700
+        let maxell = try product("maxell-cd-r-700")
+        let item = try PrintQueueItem(project: project, document: 1, drive: drive, speed: .max, eject: false,
+                                      calibrationData: nil, discProfile: maxell)
+        #expect(item.discProfile == maxell && item.accepts(probe))
+        probe.mediaID = "97:34.23"
+        #expect(!item.accepts(probe))
+        let wrong = try PrintQueueItem(project: project, document: 1, drive: drive, speed: .max, eject: false,
+                                       calibrationData: nil, discProfile: product("tyg03"))
+        #expect(wrong.discProfile == nil)
+    }
+}

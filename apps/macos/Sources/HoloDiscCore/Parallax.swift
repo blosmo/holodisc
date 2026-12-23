@@ -34,6 +34,20 @@ extension DiscProject {
                                max(DiscLayer.depthScaleRange.lowerBound, target / span))
         return layer
     }
+
+    /// Depth for a picture that was just imported. Disc artwork is a flat print: it keeps its natural depth
+    /// with the face in the disc plane, so every view shows it in the same place. That holds on every disc type and
+    /// stereo setting, so a later change keeps it sharp. Anything else fills the depth range.
+    public func fittingImport(_ source: DiscLayer, isDiscArtwork: Bool) -> DiscLayer {
+        guard isDiscArtwork else { return fittingParallax(source) }
+        var layer = source
+        layer.depthScale = 1
+        var stereo = self
+        stereo.mediaPreset = .verbatimHTL
+        stereo.renderStyle = .stereoParallax3D
+        stereo.stereoViewPreset = .continuousFullBand8
+        return stereo.focusingFrontFace(layer)
+    }
 }
 
 /// For direct full-band coding only. Each carrier corresponds to a single projected view.

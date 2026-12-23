@@ -13,7 +13,7 @@ const result = {
 // Older receipts contain display text, not structured fields. Recheck local
 // storage at the boundary. Never forward a whole log, project or raw error.
 const fields = [
-  /^HoloDisc [\d.]+ · (windows|linux|macos|unknown)$/,
+  /^HoloDisc [\d.]+(?:-nightly)? · (windows|linux|macos|unknown)$/,
   /^Drive: [a-z0-9 ._()+#-]{1,97} · Firmware: [a-z0-9 ._()+#-]{1,48}$/i,
   /^Disc: [a-z0-9 ._()+#-]{1,48} · Media ID: [a-z0-9 ._()+#-]{1,48}( · (HTL|LTH|HTL\/LTH unknown))?$/i,
   /^Selected speed: (Max|\d+×)$/,
@@ -23,6 +23,10 @@ const fields = [
   /^\d+ views · (uprightTopArc|sector6|tangential)$/,
   /^\d+ s · [\d.]+ MiB\/s · \d+ \/ \d+ bytes$/,
   /^Result: (completed|failed|cancelled) · (ejected|ejection unconfirmed)$/,
+  /^Average write throughput · \d+\.\d{2} MiB\/s$/,
+  /^Cache flush: (?:un)?confirmed · Disc closure: (?:un)?confirmed$/,
+  /^Verified sectors: \d+\/\d+\. Visibility must be checked separately\.$/,
+  /^No readback requested$/,
   /^Write command: WRITE\(10\)$/,
   /^Disc capacity: \d+ blocks$/,
   /^Maximum speed: \d+ kB\/s$/,

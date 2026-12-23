@@ -87,7 +87,7 @@ public struct DriveCalibration: Codable, Equatable, Sendable {
 
     // A drive reports a media ID, not a stamper. Neither a different batch
     // nor a generic saved profile may override manually measured geometry.
-    private func matchesStock(_ stock: BluRayMediaPreset) -> Bool {
+    func matchesStock(_ stock: BluRayMediaPreset) -> Bool {
         if preset == stock { return true }
         return !preset.isCustom && !stock.isCustom &&
             preset != .verbatIMeBX6A031 && stock != .verbatIMeBX6A031
@@ -137,16 +137,18 @@ public struct DriveTestImage: Sendable {
         #if HOLODISC_NIGHTLY
         case reference = "HD_REF_LINES"
         case radial = "HD_FP_RADIAL"
+        #endif
 
         public var viewingInstruction: String? {
             switch self {
+            #if HOLODISC_NIGHTLY
             case .reference: "Open Reference Lines.html in the Nightly tools. Import a straight-on photo cropped to the outer rim."
             case .radial: "Center a 532 nm point light 530 mm above the disc."
+            #endif
             case .parallax: "Place a 532 nm point light 530 mm above the disc, 60 mm to the right of center."
             case .calibration, .registration: nil
             }
         }
-        #endif
 
         var clusters: Int {
             switch self {

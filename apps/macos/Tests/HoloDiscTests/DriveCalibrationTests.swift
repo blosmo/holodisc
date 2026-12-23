@@ -346,13 +346,13 @@ extension ParallaxTests {
         #if HOLODISC_NIGHTLY
         let kinds: [DriveTestImage.Kind] = [.registration, .parallax, .radial, .reference]
         #expect(DriveTestImage.Kind.radial.viewingInstruction?.contains("Center a 532 nm") == true)
-        #expect(DriveTestImage.Kind.parallax.viewingInstruction?.contains("60 mm to the right") == true)
-        #expect(DriveTestImage.Kind.registration.viewingInstruction == nil)
         #else
         #expect(DriveTestImage.Kind(rawValue: "HD_REF_LINES") == nil)
         #expect(DriveTestImage.Kind(rawValue: "HD_FP_RADIAL") == nil)
         let kinds: [DriveTestImage.Kind] = [.registration, .parallax]
         #endif
+        #expect(DriveTestImage.Kind.parallax.viewingInstruction?.contains("60 mm to the right") == true)
+        #expect(DriveTestImage.Kind.registration.viewingInstruction == nil)
         for kind in kinds {
             var pvd = Data(repeating: 32, count: 2048)
             pvd.replaceSubrange(0..<7, with: [1, 67, 68, 48, 48, 49, 1])

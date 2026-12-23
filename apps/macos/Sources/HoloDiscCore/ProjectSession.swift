@@ -48,6 +48,10 @@ public final class ProjectSession {
 
     public var hasUnsavedChanges: Bool { revision != savedRevision }
 
+    /// The design is as it opened and exists nowhere on disk. Unnamed work that came back
+    /// from an earlier session is not untouched: the person made it.
+    public var isUntouched: Bool { documentURL == nil && lastSavedAt == nil && !hasUnsavedChanges }
+
     /// Where the open project is written: its document, else the autosave slot.
     public var saveTarget: URL { documentURL ?? store.autosaveURL }
 

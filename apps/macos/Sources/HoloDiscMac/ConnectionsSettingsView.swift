@@ -10,6 +10,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
     case aiServices
     case models
     case opticalDrive
+    case discProfiles
     case appearance
     case about
 
@@ -22,6 +23,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .aiServices: "AI & APIs"
         case .models: "Depth Models"
         case .opticalDrive: "Optical Drive"
+        case .discProfiles: DiscSetupCopy.packs
         case .appearance: "Appearance"
         case .about: "About"
         }
@@ -34,6 +36,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
         case .aiServices: "key"
         case .models: "cube.transparent"
         case .opticalDrive: "opticaldisc"
+        case .discProfiles: "record.circle"
         case .appearance: "paintbrush"
         case .about: "info.circle"
         }
@@ -46,14 +49,16 @@ enum SettingsCategory: String, CaseIterable, Identifiable {
 struct ConnectionsSettingsView: View {
     @Bindable var model: StudioModel
     private let initialCategory: SettingsCategory?
+    private let expandedDiscProfile: String?
     @State private var showingBurnHistory = false
     @State private var meshyKey = ""
     @State private var gatewayKey = ""
     @State private var geminiKey = ""
 
-    init(model: StudioModel, initialCategory: SettingsCategory? = nil) {
+    init(model: StudioModel, initialCategory: SettingsCategory? = nil, expandedDiscProfile: String? = nil) {
         self.model = model
         self.initialCategory = initialCategory
+        self.expandedDiscProfile = expandedDiscProfile
     }
 
     var body: some View {
@@ -93,6 +98,8 @@ struct ConnectionsSettingsView: View {
                     depthModelsSection
                 case .opticalDrive:
                     opticalDriveSection
+                case .discProfiles:
+                    DiscProfilesSettings(model: model, expanded: expandedDiscProfile)
                 case .appearance:
                     AppIconPickerSection()
                 case .about:
@@ -104,6 +111,7 @@ struct ConnectionsSettingsView: View {
         }
         .frame(width: 700, height: 520)
         .tint(Theme.accent)
+        .sheet(item: model.discSetup(in: .settings)) { DiscSetupSheet(setup: $0) }
         .onAppear {
             if let initialCategory {
                 model.settingsCategory = initialCategory
@@ -291,8 +299,13 @@ struct ConnectionsSettingsView: View {
 
     @ViewBuilder
     private var aboutSection: some View {
-        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.2.7"
-        let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "7"
+        #if HOLODISC_NIGHTLY
+        let versionLabel = "v\(nightlyVersionLabel)"
+        #else
+        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.0"
+        let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "11"
+        let versionLabel = "v\(shortVersion) (\(buildNumber))"
+        #endif
         Section {
             HStack(alignment: .center, spacing: 14) {
                 if let icon = AppIconManager.shared.previewImage(for: AppIconManager.shared.selected, pointSize: 56) {
@@ -314,7 +327,7 @@ struct ConnectionsSettingsView: View {
                         Text("HoloDisc")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(.primary)
-                        Text("v\(shortVersion) (\(buildNumber))")
+                        Text(versionLabel)
                             .font(Theme.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }

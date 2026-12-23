@@ -4,7 +4,7 @@ import { createDocumentFromTemplate } from "./studioEngine";
 import { composeBurnField, planStudioImage } from "./studioBurn";
 import { guidedTestPlan } from "./guidedTest";
 import { profileKey } from "./driveProfiles";
-import { blankForJob, printJob, PrintQueue, queueLimit, queuedImage, type PrintJob } from "./printQueue";
+import { blankForJob, printJob, PrintQueue, queueLimit, preparePrintAttempt, type PrintAttempt } from "./printQueue";
 
 const drive: OpticalDrive = {
   id: "/dev/sr0", displayName: "Writer", vendor: "HL-DT-ST", product: "BP71N", revision: "1.03",
@@ -30,7 +30,7 @@ function fixture() {
     freeBytes: vi.fn(async () => 50 * 1024 ** 3),
     available: vi.fn(() => true),
     inspect: vi.fn(async () => ({ drive, probe: blank })),
-    submit: vi.fn(async (_job: PrintJob, _probe: DiscProbe | null) => completed),
+    submit: vi.fn(async (_job: PrintAttempt, _probe: DiscProbe | null) => completed),
     release: vi.fn(), changed: vi.fn(),
   };
   const queue = new PrintQueue(io);
@@ -54,9 +54,9 @@ test("jobs keep the editor's immutable checkpoint, effective speed, print settin
   expect(job).not.toHaveProperty("field");
   expect(job).not.toHaveProperty("preview");
   const profile = { key: profileKey(drive, blank, "x2")!, mediaPreset: "cmcmagBA5" as const, spiralShearTrimDeg: -9 };
-  const calibrated = printJob("b", image, drive, blank, "x4", false, "x2", profile);
+  const calibrated = printJob("b", image, drive, blank, "x4", false, { speed: "x2", calibration: { kind: "saved", profile } });
   profile.spiralShearTrimDeg = 4;
-  expect(queuedImage(calibrated)?.doc.spiralShearTrimDeg).toBe(-9);
+  expect(preparePrintAttempt(calibrated).image.doc.spiralShearTrimDeg).toBe(-9);
   expect(blankForJob(calibrated, { ...blank, mediaId: "OTHER" })).toBe(false);
 });
 
@@ -262,7 +262,7 @@ test("cancel while the final probe is blocked prevents submission", async () => 
 test("losing optional metadata cannot turn a used disc into a new blank", async () => {
   const { queue, io, ticks } = fixture();
   // No calibration profile here, so only the consumed-disc guard can block a repeat.
-  const second = printJob("second", image, drive, blank, "x2", true, "x2");
+  const second = printJob("second", image, drive, blank, "x2", true, { speed: "x2", calibration: { kind: "manual" } });
   queue.add(second);
   queue.arm(true);
   await ticks(11);
@@ -281,7 +281,7 @@ test("losing optional metadata cannot turn a used disc into a new blank", async 
 });
 
 test("Max stays valid if the picker later merges Max and its fastest speed", () => {
-  const job = printJob("a", image, drive, null, "max", false, "max");
+  const job = printJob("a", image, drive, null, "max", false, { speed: "max", calibration: { kind: "manual" } });
   expect(blankForJob(job, { ...blank, advertisedBdSpeeds: ["x2", "x4", "x6"] })).toBe(true);
 });
 
@@ -383,7 +383,7 @@ test.each([
   { mediaId: "VERBAT IMf" }, { mediaId: "CMCMAG/BA5/unrecognized" },
 ] as const)("Auto pauses for uncertain BD-R media %o but supports deliberate manual printing", async patch => {
   const { queue, io, ticks } = fixture();
-  queue.jobs[0] = printJob("a", image, drive, blank, "x2", true, "x2");
+  queue.jobs[0] = printJob("a", image, drive, blank, "x2", true, { speed: "x2", calibration: { kind: "manual" } });
   io.inspect.mockResolvedValue({ drive, probe: { ...blank, ...patch } });
   queue.arm(true);
   await ticks(12);
@@ -444,7 +444,9 @@ test("manual and Auto queue submissions recheck free space and keep the job on f
 
 test.each([["dvdr", 0x11], ["cdr700", 0x09]] as const)("matching %s does not require BD-R metadata", async (format, profile) => {
   const { queue, io, ticks } = fixture();
-  queue.jobs[0] = { ...queue.jobs[0], format, blocks: 65536, profile: undefined };
+  const source = { ...doc, format, mediaPreset: format === "dvdr" ? "dvdR47" as const : "cdR700" as const };
+  const other = planStudioImage({ ...image, doc: source, clusters: 9000, field: composeBurnField(source) });
+  queue.jobs[0] = printJob("other", other, drive, null, "x2", true);
   io.inspect.mockResolvedValue({ drive, probe: { ...blank, detectedFormat: format, profile, mediaId: null,
     bdPolarity: null, freeBlocks: 300000 } });
   queue.arm(true);
@@ -464,4 +466,47 @@ test("guided tests require a matched blank and a supported fixed speed before pr
   ]) expect(guidedTestPlan(drive, { ...blank, ...change }, "x2")).toBeNull();
   expect(guidedTestPlan(drive, blank, "max")).toBeNull();
   expect(guidedTestPlan(drive, blank, "x4")).toBeNull();
+});
+
+test("fixed speed does not choose calibration and deferred Auto uses one captured plan", async () => {
+  const key = profileKey(drive, blank, "x2")!;
+  const other = profileKey(drive, blank, "x4")!;
+  const values = new Map([key, other].map(k => [k, JSON.stringify({
+    key: k, visible: true, mediaPreset: "cmcmagBA5", spiralShearTrimDeg: -7,
+  })]));
+  vi.stubGlobal("localStorage", {
+    length: values.size, key: (i: number) => [key, other][i], getItem: (k: string) => values.get(k) ?? null,
+  });
+  const { queue, io, ticks } = fixture();
+  queue.remove("first");
+  const manual = printJob("manual", image, drive, null, "x4", true,
+    { speed: "x2", calibration: { kind: "manual" } });
+  queue.add(manual);
+  await queue.check(true);
+  expect(io.submit.mock.calls[0][0].image.doc).toBe(doc);
+  queue.ejected(drive.id);
+  const automatic = printJob("automatic", image, drive, null, "x4", true,
+    { speed: "x2", calibration: { kind: "automatic" } });
+  queue.add(automatic);
+  queue.arm(true);
+  await ticks(1);
+  expect(queue.countdown).toBe(10);
+  values.delete(other);
+  await ticks(10);
+  expect(io.submit).toHaveBeenCalledTimes(2);
+  const attempt = io.submit.mock.calls[1][0];
+  expect(attempt.image.doc.spiralShearTrimDeg).toBe(-7);
+  expect(attempt.blocks).toBe(Math.ceil(attempt.image.plan.totalBytes / 2048));
+  expect(automatic.doc).toBe(doc);
+  expect(automatic).not.toHaveProperty("image");
+});
+
+test("Auto cancels when a captured print speed changes during the countdown", async () => {
+  const { queue, io, ticks } = fixture();
+  queue.arm(true);
+  await ticks(10);
+  queue.jobs[0] = { ...queue.jobs[0], speed: "x6" };
+  await ticks(1);
+  expect(queue.auto).toBe(false);
+  expect(io.submit).not.toHaveBeenCalled();
 });

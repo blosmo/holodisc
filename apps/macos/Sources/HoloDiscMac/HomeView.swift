@@ -37,9 +37,7 @@ struct HomeView: View {
         GridItem(.adaptive(minimum: 200, maximum: 240), spacing: 16)
     ]
 
-    private let templateGridColumns = [
-        GridItem(.adaptive(minimum: 250, maximum: 320), spacing: 16)
-    ]
+    private let templateGridColumns = Array(repeating: GridItem(.flexible(), spacing: 16), count: 4)
 
     var body: some View {
         ZStack {
@@ -50,7 +48,8 @@ struct HomeView: View {
                 headerRow
                 projectGridSection
             }
-            .frame(maxWidth: 780, maxHeight: .infinity, alignment: .topLeading)
+            // Four cards in a row, for saved discs too. The smallest window leaves 888.
+            .frame(maxWidth: 880, maxHeight: .infinity, alignment: .topLeading)
             .padding(.horizontal, 36)
             .padding(.top, 52)
             .padding(.bottom, 32)

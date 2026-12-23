@@ -17,6 +17,26 @@ struct PrintQueueTests {
                            eject: false, calibrationData: nil)
     }
 
+    @Test func printOnlyAdjustmentsDoNotChangeDesignOrAbsorbATrial() throws {
+        let design = try job().original
+        let initial = design
+        var settings = PrintSettings()
+        settings.span = .quickRing
+        settings.smartTrim = false
+        settings.setShear(12)
+        let draft = settings.applying(to: design)
+        let key = try #require(DriveCalibrationKey(probe: blank, isVirtual: false, speed: .x2))
+        let trial = try #require(DriveCalibration(key: key, stock: .cmcmagBA5, bars: 1))
+        let plan = PrintPlan(project: draft, drive: drive, probe: blank, speed: .x2, correction: .trial(trial))
+        #expect(plan.project.spiralShearTrimDeg == trial.trim)
+        #expect(plan.minimumBlocks == draft.discClusters * BD.sectorsPerCluster)
+        #expect(plan.project.discSpan == .quickRing)
+        #expect(PrintPlan(project: draft, drive: drive, probe: blank, speed: .x2, correction: .manual).project == draft)
+        #expect(draft.spiralShearTrimDeg == 12)
+        #expect(design == initial)
+        #expect(PrintSettings().applying(to: design) == initial)
+    }
+
     @Test func automaticRequiresMatchingStockAndPolarityButManualRemainsAvailable() throws {
         let first = try job()
         var unknown = blank, noID = blank, unlisted = blank, mismatch = blank
@@ -72,12 +92,19 @@ struct PrintQueueTests {
         queue.observe(drive, probe: blank, currentCalibration: unrelated)
         let id = try #require(queue.countdownID)
         for _ in 0..<10 { _ = queue.tick(id, elapsed: .seconds(1)) }
+        var authorized = queue
+        let reserved = authorized.reserve(item.id, drive: drive, probe: blank, auto: true, currentCalibration: unrelated)
+        let approved = try #require(reserved)
+        #expect(approved.plan.profile == captured)
+        #expect(approved.automaticPauseReason(blank, currentCalibration: unrelated) == nil)
+        #expect(approved.automaticPauseReason(blank, currentCalibration: changed) != nil)
         #expect(queue.reserve(item.id, drive: drive, probe: blank, auto: true, currentCalibration: changed) == nil)
+        #expect(queue.reserve(item.id, drive: drive, probe: blank, auto: true, currentCalibration: saved) == nil)
         queue.observe(drive, probe: blank, currentCalibration: changed)
         #expect(queue.seconds == nil)
         let reservation = queue.reserve(item.id, drive: drive, probe: blank, auto: false)
         let manual = try #require(reservation)
-        #expect(manual.project(for: blank).spiralShearTrimDeg == captured.trim)
+        #expect(manual.plan.project.spiralShearTrimDeg == captured.trim)
     }
 
     @Test func streamingChecksWriterArtworkAndOnlyTheSpaceNeededForQueuedFiles() throws {

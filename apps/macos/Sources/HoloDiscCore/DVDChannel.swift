@@ -151,6 +151,68 @@ public enum DVD {
     public static let geometry = DVDTrackGeometry()
 }
 
+/// Artwork for a measured DVD: port of `fillDvdArtworkSector` with a fit in dvd.ts.
+/// Images without a profile keep the carrier ladder in `ParallelClusterPipeline`.
+struct DVDProfilePlan: Sendable {
+    let field: HologramField
+    let spiral: FittedSpiral
+    /// Radii that map to the first and last row of the field.
+    let rows: ClosedRange<Double>
+    let artwork: Range<Int>
+
+    // ECMA-359 G.1. Each low byte has 2–3 transitions and each high byte 4–5 across
+    // the four states. None is in substitution table G.2.
+    private static let low: [UInt8] = [141, 146, 147, 149, 150, 151, 154, 213]
+    private static let high: [UInt8] = [98, 99, 101, 103, 116, 117, 156, 165]
+    /// ECMA-267 Annex G: two transitions in every state.
+    static let lowDensity: UInt8 = 0x92
+    private static let chunkBytes = 128
+
+    /// One symbol of the balanced treatment. Every fourth lets the drive correct its running sum.
+    @inline(__always)
+    static func balancedByte(lba: Int, index: Int, bright: Bool) -> UInt8 {
+        var h = UInt32(truncatingIfNeeded: lba * DVD.bytesPerSector + index + 1) &* 0x9E37_79B9
+        h = (h ^ (h >> 16)) &* 0x85EB_CA6B
+        h = (h ^ (h >> 13)) >> 24
+        if index % 4 == 3 { return UInt8(h % 88) }
+        return bright ? high[Int(h & 7)] : low[Int(h & 7)]
+    }
+
+    func render(cluster: Int, mask: UInt32, into output: UnsafeMutablePointer<UInt8>) {
+        let span = max(rows.upperBound - rows.lowerBound, 1e-9)
+        let twoPi = 2 * Double.pi
+        var hint = 0
+        for s in 0..<DVD.sectorsPerClusterPair where mask & (1 << UInt32(s)) != 0 {
+            let lba = cluster * DVD.sectorsPerClusterPair + s
+            let key = dvdSectorKeystream(psn: DVD.firstLayer0PSN + lba)
+            let sector = output.advanced(by: s * DVD.bytesPerSector)
+            guard artwork.contains(cluster) else {
+                for i in 0..<DVD.bytesPerSector { sector[i] = Self.lowDensity ^ key[i] }
+                continue
+            }
+            for offset in stride(from: 0, to: DVD.bytesPerSector, by: Self.chunkBytes) {
+                let centre = Double(offset + Self.chunkBytes / 2) / Double(DVD.bytesPerSector)
+                let point = spiral.locate(sector: Double(lba) + centre, hint: &hint)
+                let fraction = (point.radius - rows.lowerBound) / span
+                var brightness = 0.0
+                if fraction >= 0, fraction <= 1 {
+                    var theta = point.theta.truncatingRemainder(dividingBy: twoPi)
+                    if theta < 0 { theta += twoPi }
+                    let row = min(field.radialBins - 1, Int(fraction * Double(field.radialBins)))
+                    let column = min(field.angularBins - 1, Int(theta / twoPi * Double(field.angularBins)))
+                    let value = Double(field.brightness[row * field.angularBins + column])
+                    // The same eight-bit steps as the other platforms.
+                    brightness = value >= 0.05 ? min(255, (value * 255).rounded()) / 255 : 0
+                }
+                let split = offset + Int((brightness * Double(Self.chunkBytes)).rounded())
+                for i in offset..<(offset + Self.chunkBytes) {
+                    sector[i] = Self.balancedByte(lba: lba, index: i, bright: i < split) ^ key[i]
+                }
+            }
+        }
+    }
+}
+
 /// One ECMA-267 15-bit LFSR step: `x^15 + x^11 + 1` (`fb = r14 ^ r10`, shift left).
 @inline(__always)
 public func dvdScramblerStep(_ state: UInt16) -> UInt16 {

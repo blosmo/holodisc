@@ -1,13 +1,63 @@
 import {
   generateIsoClustersAsync, planIso, type MediaFileInput, type MediaPosition,
 } from "@holodisc/optical/isoWriter";
-import { quantizeDvdBrightness } from "@holodisc/optical/dvd";
+import { profileImageOptions } from "@holodisc/optical/discProfiles";
+import { dvdGeometry, quantizeDvdBrightness } from "@holodisc/optical/dvd";
 import type { HologramStreamSpec, MixtapeDiskFile } from "../tauriBridge";
 import { buildOpticalLutPayload, createCalibrationDocument } from "./opticalParity";
 import { defaultMotion } from "./projectArtwork";
 import { composeStudioField, composeStudioFramePreviewField, type ComposedStudioField } from "./studioEngine";
-import { burnPreviewLayout, studioStock, studioTargetClusters, usesDirectCdRadius } from "./studioIso";
+import { burnPreviewLayout, studioStock, studioTargetClusters, usesDirectCdRadius, usesProfileRadius } from "./studioIso";
 import type { StudioDocument } from "./studioTypes";
+
+export type PrintOverrides = Partial<Pick<StudioDocument,
+  "span" | "format" | "mediaPreset" | "spiralShearTrimDeg" | "smartTrimOuterBlank" | "renderStyle" | "stereoProjection">>;
+
+export function applyPrintOverrides(doc: StudioDocument, overrides: PrintOverrides): StudioDocument {
+  const keys = Object.keys(overrides) as (keyof PrintOverrides)[];
+  return keys.some(key => overrides[key] !== doc[key]) ? { ...doc, ...overrides } : doc;
+}
+
+export function printClusters(doc: StudioDocument, field: ComposedStudioField) {
+  const fullClusters = studioTargetClusters(doc);
+  if (doc.format === "cdr700" || doc.span !== "full") return fullClusters;
+  if (doc.smartTrimOuterBlank) {
+    // Match macOS DiscComposition.swift:713-738: trim clusters beyond outermost active artwork + 1.2 mm guard.
+    let maxLitRow = -1;
+    for (let ri = field.radialBins - 1; ri >= 0; ri--) {
+      const rowBase = ri * field.angularBins;
+      for (let ai = 0; ai < field.angularBins; ai++) {
+        if (field.field[rowBase + ai] >= 0.05) {
+          maxLitRow = ri;
+          break;
+        }
+      }
+      if (maxLitRow >= 0) break;
+    }
+    if (maxLitRow >= 0) {
+      const outerArtMm =
+        field.rMinMm + ((maxLitRow + 1) / field.radialBins) * (field.rMaxMm - field.rMinMm) + 1.2;
+      const clampedOuter = Math.max(field.rMinMm + 4.0, Math.min(field.rMaxMm, outerArtMm));
+      if (clampedOuter < field.rMaxMm - 0.5) {
+        if (doc.format === "dvdr" && doc.dvdCalibration) {
+          const geometry = dvdGeometry(doc.dvdCalibration);
+          let low = 4096, high = fullClusters;
+          while (low < high) {
+            const mid = Math.floor((low + high) / 2);
+            if (geometry.radiusAfterClusters(mid) < clampedOuter) low = mid + 1;
+            else high = mid;
+          }
+          return low;
+        }
+        const areaFrac =
+          (clampedOuter * clampedOuter - field.rMinMm * field.rMinMm) /
+          (field.rMaxMm * field.rMaxMm - field.rMinMm * field.rMinMm);
+        return Math.max(4096, Math.min(fullClusters, Math.ceil(fullClusters * areaFrac)));
+      }
+    }
+  }
+  return fullClusters;
+}
 
 interface ImageSource {
   doc: StudioDocument;
@@ -90,10 +140,14 @@ export function planSpokesImage(settings: Parameters<typeof createCalibrationDoc
 }
 
 export async function buildNativeStreamSpec(image: StudioImage): Promise<HologramStreamSpec> {
-  const { doc, field, plan, diskMixtapeFiles, mediaPosition } = image;
+  const { doc, plan, diskMixtapeFiles, mediaPosition } = image;
+  // A flat picture has fine detail. The window's own grid is too coarse for the disc.
+  const field = doc.format === "cdr700" && doc.layers.some((l) => l.isVisible && l.kind === "design2D")
+    ? composeStudioField(doc, { radialBins: 680, angularBins: 4096 }) : image.field;
   const directPhysicalTrim = doc.smartTrimOuterBlank && doc.span === "full";
-  const directRadius = usesDirectCdRadius(doc) || (doc.format === "dvdr" && !!directPhysicalTrim);
+  const directRadius = usesDirectCdRadius(doc) || usesProfileRadius(doc) || (doc.format === "dvdr" && !!directPhysicalTrim);
   const coverage = plan.coveredRadiusMm;
+  const profile = doc.discProfile?.format === doc.format ? doc.discProfile : undefined;
   // Only the metadata cluster is materialized here. Rust streams the remaining clusters.
   let cluster0: Uint8Array | null = null;
   for await (const chunk of generateIsoClustersAsync({
@@ -125,6 +179,8 @@ export async function buildNativeStreamSpec(image: StudioImage): Promise<Hologra
 
   return {
     format: doc.format,
+    ...(profile ? profileImageOptions(profile)
+      : doc.format === "dvdr" ? { dvdCalibration: doc.dvdCalibration, dvdContrast: doc.dvdContrast } : {}),
     totalClusters: plan.clusters,
     radialBins: fieldGeometry.radialBins,
     angularBins: fieldGeometry.angularBins,
@@ -162,7 +218,7 @@ export async function buildNativeStreamSpec(image: StudioImage): Promise<Hologra
       stereoMaxBasePeriodUm: lut.stereoMaxBasePeriodUm,
     } : {}),
     mediaPreset: doc.mediaPreset,
-    spiralShearTrimDeg: doc.spiralShearTrimDeg,
+    spiralShearTrimDeg: profile ? 0 : doc.spiralShearTrimDeg,
     volumeId: doc.title || "HOLODISC",
     mixtapeFiles: diskMixtapeFiles.length > 0 ? diskMixtapeFiles : undefined,
     mediaPosition,

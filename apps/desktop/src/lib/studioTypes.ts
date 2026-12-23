@@ -302,6 +302,10 @@ export interface StudioDocument {
   title: string;
   format: DiscFormat;
   mediaPreset: MediaPreset;
+  dvdCalibration?: import("@holodisc/optical/dvd").DvdCalibration;
+  dvdContrast?: boolean;
+  /** Set when an image is planned. Never saved in a project. */
+  discProfile?: import("@holodisc/optical/discProfiles").DiscProfile;
   renderStyle: RenderStyle;
   stereoViewPreset: StereoViewPreset;
   stereoProjection?: StereoProjectionMode;

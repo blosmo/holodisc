@@ -140,7 +140,8 @@ struct TileWallPreviewView: View {
         let light = simd_normalize(SIMD3<Float>(Float(cos(elev) * cos(az)), Float(cos(elev) * sin(az)), Float(sin(elev))))
         let mHalf = Float(masterRes) * 0.5
 
-        for mesh in placed {
+        var masterLayer = [Int](repeating: -1, count: masterRes * masterRes)
+        for (layer, mesh) in placed.enumerated() {
             let triCount = mesh.indices.count / 3
             let hasN = mesh.normals.count == mesh.positions.count
             for t in 0..<triCount {
@@ -179,9 +180,23 @@ struct TileWallPreviewView: View {
                             if z >= masterDepth[idx] {
                                 masterDepth[idx] = z
                                 masterShade[idx] = shadeVal
+                                masterLayer[idx] = layer
                             }
                         }
                     }
+                }
+            }
+        }
+
+        for picture in FlatPicture.all(in: model.project) {
+            for py in 0..<masterRes {
+                for px in 0..<masterRes where masterLayer[py * masterRes + px] <= picture.layerIndex {
+                    let point = SIMD2(Double(px) + 0.5, Double(masterRes - py) - 0.5) / Double(mHalf) * 60 - 60
+                    let value = picture.brightness(at: point)
+                    guard value > 0 else { continue }
+                    masterShade[py * masterRes + px] = value
+                    masterLayer[py * masterRes + px] = picture.layerIndex
+                    masterDepth[py * masterRes + px] = 0
                 }
             }
         }

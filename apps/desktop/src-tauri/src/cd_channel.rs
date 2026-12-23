@@ -3,9 +3,11 @@
 //! The drive adds sector framing, EDC/ECC, CIRC parity, subcode and EFM merge bits.
 //! We choose only the data symbols whose source is a writable ISO payload byte.
 
-use std::{f64::consts::TAU, sync::LazyLock};
+use std::{f64::consts::TAU, sync::{Arc, LazyLock}};
 
 use serde::{Deserialize, Serialize};
+
+use crate::spiral::{FittedSpiral, SpiralFit};
 
 pub const INNER_RADIUS_MM: f64 = 25.0;
 pub const OUTER_RADIUS_MM: f64 = 58.0;
@@ -112,18 +114,33 @@ pub struct CdCalibration {
     pub track_pitch_um: f64,
     pub sector_track_length_mm: Option<f64>,
     pub recorder_phase: usize,
+    /// A measured pack. Replaces the nominal pitch and length.
+    pub stock: Option<SpiralFit>,
+    pub encoding: Option<CdEncoding>,
+    /// Leaves a thin band of ordinary data. See [`plain_ring_cluster`].
+    pub plain_ring: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CdEncoding {
+    #[serde(rename = "balanced-v1")]
+    BalancedV1,
 }
 
 impl Default for CdCalibration {
     fn default() -> Self {
-        Self { track_pitch_um: TRACK_PITCH_UM, sector_track_length_mm: None, recorder_phase: 0 }
+        Self { track_pitch_um: TRACK_PITCH_UM, sector_track_length_mm: None, recorder_phase: 0, stock: None, encoding: None, plain_ring: false }
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct CdSpiral {
+    pub inner_radius_mm: f64,
     pub covered_radius_mm: f64,
     pub recorder_phase: usize,
+    pub balanced: bool,
+    pub plain_ring: bool,
+    fitted: Option<Arc<FittedSpiral>>,
     b: f64,
     sector_track_length_mm: f64,
     shear: f64,
@@ -150,8 +167,14 @@ impl CdSpiral {
         } else {
             0.0
         };
+        let fitted = calibration.stock.map(|fit| FittedSpiral::new(fit, -1.0)).transpose()?.map(Arc::new);
         Ok(Self {
-            covered_radius_mm: Self::point(sectors as f64 * sector_track_length_mm, b).0,
+            inner_radius_mm: fitted.as_ref().map_or(INNER_RADIUS_MM, |f| f.inner_mm()),
+            covered_radius_mm: fitted.as_ref().map_or_else(
+                || Self::point(sectors as f64 * sector_track_length_mm, b).0, |f| f.locate(sectors as f64).0),
+            balanced: calibration.encoding == Some(CdEncoding::BalancedV1),
+            plain_ring: calibration.plain_ring,
+            fitted,
             recorder_phase: calibration.recorder_phase,
             b,
             sector_track_length_mm,
@@ -166,10 +189,40 @@ impl CdSpiral {
     }
 
     pub fn position(&self, frame: u64) -> (f64, f64) {
-        let arc = (frame as f64 + 0.5) * (self.sector_track_length_mm / FRAMES_PER_SECTOR as f64);
-        let (radius, theta) = Self::point(arc, self.b);
+        let (radius, theta) = if let Some(fitted) = &self.fitted {
+            fitted.locate((frame as f64 + 0.5) / FRAMES_PER_SECTOR as f64)
+        } else {
+            let arc = (frame as f64 + 0.5) * (self.sector_track_length_mm / FRAMES_PER_SECTOR as f64);
+            Self::point(arc, self.b)
+        };
         let theta = theta - (radius - 40.0) / 40.0 * self.shear;
         (radius, theta.rem_euclid(TAU))
+    }
+}
+
+/// Same relief positions and bytes as `balanceCdSector` in cd.ts.
+pub fn balance_sector(lba: u64, sector: &mut [u8]) {
+    for (i, group) in sector.chunks_exact_mut(8).enumerate() {
+        let mut h = ((lba * 256 + i as u64 + 1) as u32).wrapping_mul(0x9E37_79B9);
+        h = (h ^ (h >> 16)).wrapping_mul(0x85EB_CA6B);
+        h ^= h >> 13;
+        group[(h & 7) as usize] = (h >> 24) as u8;
+    }
+}
+
+/// Whole 64 KiB clusters near a radius of 39 mm. Some CD drives lose USB there.
+pub fn in_plain_ring(lba: u64) -> bool {
+    (112_000..121_024).contains(&lba)
+}
+
+/// Same bytes as `plainRingCluster` in cd.ts.
+pub fn plain_ring_cluster(lba: u64, cluster: &mut [u8]) {
+    let mut x = lba as u32 ^ 0x9E37_79B9;
+    for byte in cluster {
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        *byte = (x >> 24) as u8;
     }
 }
 

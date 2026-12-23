@@ -93,6 +93,27 @@ struct ProjectSessionTests {
         }
     }
 
+    /// Disc setup may change the disc type of a design only while this is true.
+    @Test func onlyANewDesignIsUntouched() async throws {
+        try await withStore { store, folder in
+            let session = ProjectSession(store: store)
+            _ = session.restore(lastDocumentPath: nil)
+            #expect(session.isUntouched)
+            session.noteChange()
+            #expect(!session.isUntouched, "edited")
+            try session.saveNow(project("Mix"))
+            #expect(!session.isUntouched, "auto-saved")
+
+            let relaunched = ProjectSession(store: store)
+            _ = relaunched.restore(lastDocumentPath: nil)
+            #expect(!relaunched.isUntouched, "work of an earlier session")
+            relaunched.adoptNew()
+            #expect(relaunched.isUntouched)
+            try relaunched.saveAs(project("Mix"), to: folder.appending(path: "Mix.holodisc"))
+            #expect(!relaunched.isUntouched, "saved to a file")
+        }
+    }
+
     @Test func nothingOnDiskStartsFromTheStarter() async throws {
         try await withStore { store, _ in
             let session = ProjectSession(store: store)

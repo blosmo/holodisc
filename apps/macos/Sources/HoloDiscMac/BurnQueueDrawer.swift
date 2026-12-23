@@ -11,7 +11,7 @@ struct BurnQueueDrawer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isCompleted: Bool { model.isBurnCompleted }
-    private var isActive: Bool { model.isBurnActive }
+    private var isActive: Bool { model.isBurnActive && !model.isSettingUpDisc }
     private var drive: OpticalDrive { model.displayedBurnDrive }
     private var fraction: Double {
         if isCompleted { return 1.0 }
@@ -258,7 +258,7 @@ struct BurnQueueDrawer: View {
         let map = model.burnedMap ?? model.project.radialMap()
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text(model.burnPreparing ? "Building full-res hologram…" : (p?.stage.label ?? "Preparing…"))
+                Text(model.burnPreparing ? "Building full-res hologram…" : (p?.stage.title ?? "Preparing…"))
                     .font(.system(size: 11.5, weight: .medium))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
@@ -358,7 +358,7 @@ struct BurnQueueDrawer: View {
         if let eta = BurnSheetView.etaText(p, receivedAt: model.burnProgressReceivedAt, now: now) {
             return "\(pct)% · \(eta)"
         }
-        return "\(pct)% · \(p.stage.label)"
+        return "\(pct)% · \(p.stage.title)"
     }
 }
 

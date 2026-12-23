@@ -1,0 +1,126 @@
+[
+ {
+  "profile": {
+   "version": 1,
+   "id": "library:maxell-cd-r-700",
+   "name": "Maxell CD-R 700 MB",
+   "format": "cdr700",
+   "kind": "CD-R",
+   "mediaId": "97:26.66",
+   "source": "library",
+   "sectors": 359844,
+   "innerMm": 25.033350329792043,
+   "outerMm": 58.17960561423909,
+   "pitch": [
+    -5.2146535199742846e-9,
+    1.4295864445277232e-8,
+    -1.0661476413913841e-8
+   ],
+   "twistDeg": 1.5,
+   "plainRing": true,
+   "ringsSeen": false
+  },
+  "clusters": 10000,
+  "positions": [
+   {
+    "sector": 0,
+    "radiusMm": 25.033350329792043,
+    "thetaRad": 0
+   },
+   {
+    "sector": 1,
+    "radiusMm": 25.033503424685005,
+    "thetaRad": -0.6391450718953265
+   },
+   {
+    "sector": 999.5,
+    "radiusMm": 25.185904361667234,
+    "thetaRad": -636.8870690894754
+   },
+   {
+    "sector": 50000,
+    "radiusMm": 31.779202985629674,
+    "thetaRad": -28162.78452396511
+   },
+   {
+    "sector": 123456,
+    "radiusMm": 39.660517901076034,
+    "thetaRad": -61065.93036672901
+   },
+   {
+    "sector": 319999,
+    "radiusMm": 55.49283999778934,
+    "thetaRad": -127163.1753711904
+   }
+  ],
+  "field": "wedges",
+  "hashes": {
+   "40": "a4bb9f79d4110b14ea298a9bcd9cb2d764a4607bd0d67bf52d147670a002db7e",
+   "1600": "ba433267530b79a6ac8be874041fa7522b417236d04cb8c872653c4d016a87ce",
+   "3520": "27295818732704c72606a2dd472c76f11f8a1ea3ce87001756cfec9ac3d2da40",
+   "9000": "b49bbd99d815b4e510091af484ee1824e79e3ca5fc3a1d1f269966a2a781bf4b"
+  }
+ },
+ {
+  "profile": {
+   "version": 1,
+   "id": "library:tyg03",
+   "name": "Maxell DVD-R 16× (TYG03)",
+   "format": "dvdr",
+   "kind": "DVD-R",
+   "mediaId": "TYG03",
+   "source": "library",
+   "sectors": 2297888,
+   "innerMm": 23.934090363794045,
+   "outerMm": 57.987156121353,
+   "pitch": [
+    0.000016989638243892917,
+    -0.00005434862888025886,
+    0.000044744718585535894
+   ],
+   "twistDeg": -2,
+   "plainRing": false,
+   "ringsSeen": false
+  },
+  "clusters": 60000,
+  "positions": [
+   {
+    "sector": 0,
+    "radiusMm": 23.934090363794045,
+    "thetaRad": 0
+   },
+   {
+    "sector": 1,
+    "radiusMm": 23.93411572530033,
+    "thetaRad": 0.2154707241570002
+   },
+   {
+    "sector": 999.5,
+    "radiusMm": 23.959425848796034,
+    "thetaRad": 215.24964663626474
+   },
+   {
+    "sector": 50000,
+    "radiusMm": 25.170246761291857,
+    "thetaRad": 10502.350894992363
+   },
+   {
+    "sector": 123456,
+    "radiusMm": 26.883413036235524,
+    "thetaRad": 25057.35657319207
+   },
+   {
+    "sector": 1919999,
+    "radiusMm": 53.886416907530545,
+    "thetaRad": 254473.94662425094
+   }
+  ],
+  "field": "wedges",
+  "hashes": {
+   "40": "eca05b4993fd47a70bf3ec8c57bb87e71c64a5fa89780bd6d4dbb64bd8a5da1e",
+   "9000": "6d558d749f983fc3789608d02312f7516c098a71530f74c7ef1142c9a21eac21",
+   "33000": "6b44f256ff9df4be413db212a400f0a68dd740c449a20242b13a25105630364d",
+   "59000": "2c36ab40834c68449f587ec8639f7ae0dffc0380662c6727a7e30d617cd4af97"
+  }
+ }
+]

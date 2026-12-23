@@ -96,7 +96,27 @@ struct OpticalBurnerTests {
         // The finalized disc status is read back after FINALIZE.
         #expect(Array(opcodes.suffix(4)) == [0x51, 0x28, 0x28, 0x28])
         #expect(last?.verifiedSectorCount == 3)
+        #expect(last?.recordingVerdict == .samplesMatched)
+        #expect(last?.compatibilityReport(version: "test", speed: .x4).contains("Verified sectors: 3/3") == true)
         #expect(await burner.lastDryRunBytes == 64 * 65536)
+    }
+
+    @Test func recordingNeedsClosureAndEveryRequestedSample() {
+        var p = BurnProgress(stage: .finalizing, clustersWritten: 64, totalClusters: 64,
+                             throughputMBs: 0, radiusMm: 58)
+        #expect(p.recordingVerdict == .incomplete)
+        p.cacheFlushed = true
+        p.finalDiscStatus = 1
+        #expect(p.recordingVerdict == .incomplete)
+        p.finalDiscStatus = 2
+        #expect(p.recordingVerdict == .closedWithoutReadback)
+        p.requiredSectorCount = 3
+        p.verifiedSectorCount = 2
+        #expect(p.recordingVerdict == .incomplete)
+        p.verifiedSectorCount = 3
+        #expect(p.recordingVerdict == .samplesMatched)
+        p.clustersWritten = 63
+        #expect(p.recordingVerdict == .incomplete)
     }
 
     @Test func write10FallbackAndSession() throws {
