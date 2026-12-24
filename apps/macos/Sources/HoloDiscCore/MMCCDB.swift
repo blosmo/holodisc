@@ -139,19 +139,36 @@ public enum MMCCDB {
         return c
     }
 
-    /// Prepare Write Parameters mode page 05h for a closed, single-session Mode 1 TAO CD.
-    public static func cdMode1Parameters(_ response: [UInt8]) -> [UInt8]? {
+    /// Mode page 05h from the drive's answer, as MODE SELECT wants it: empty header, PS bit cleared.
+    private static func writeParameters(_ response: [UInt8], pageBytes: Int) -> [UInt8]? {
         let start = 8 + Int(be16(response, 6))
         guard start + 2 <= response.count, response[start] & 0x7F == 0x05 else { return nil }
         let end = start + Int(response[start + 1]) + 2
-        guard end >= start + 10, end <= response.count, end <= 2 + Int(be16(response, 0)) else { return nil }
+        guard end >= start + pageBytes, end <= response.count, end <= 2 + Int(be16(response, 0)) else { return nil }
         var parameters = [UInt8](repeating: 0, count: 8)
         parameters += response[start..<end]
         parameters[8] = 0x05
+        return parameters
+    }
+
+    /// Prepare Write Parameters mode page 05h for a closed, single-session Mode 1 TAO CD.
+    public static func cdMode1Parameters(_ response: [UInt8]) -> [UInt8]? {
+        guard var parameters = writeParameters(response, pageBytes: 10) else { return nil }
         parameters[10] = (parameters[10] & 0x40) | 0x01 // Preserve BUFE and select TAO.
         parameters[11] = 0x04 // Data track, close session and disc.
         parameters[12] = 0x08 // Mode 1, 2048-byte host blocks.
         parameters[16] = 0x00 // CD-ROM session format.
+        return parameters
+    }
+
+    /// Write Parameters mode page 05h for one incremental session on a DVD-R or DVD-RW.
+    static func dvdIncrementalParameters(_ response: [UInt8]) -> [UInt8]? {
+        guard var parameters = writeParameters(response, pageBytes: 14) else { return nil }
+        parameters[10] = 0x60 // BUFE, link size valid, no test write, incremental.
+        parameters[11] = 0x25 // One session, fixed packets, uninterrupted data track.
+        parameters[12] = 0x08 // 2048-byte host blocks.
+        parameters[13] = 16 // Link size: one ECC block.
+        put32(&parameters, 18, 16) // Packet size: one ECC block.
         return parameters
     }
 
@@ -177,6 +194,39 @@ public enum MMCCDB {
         c[0] = Opcode.readFormatCapacities.rawValue
         put16(&c, 7, allocation)
         return c
+    }
+
+    /// The maker's code of a DVD: format 0Eh on DVD-R, format 11h on DVD+R.
+    static func readDVDStructure(format: UInt8, allocation: UInt16) -> [UInt8] {
+        var c = [UInt8](repeating: 0, count: 12)
+        c[0] = Opcode.readDiscStructure.rawValue
+        c[7] = format
+        put16(&c, 8, allocation)
+        return c
+    }
+
+    private static func printable(_ parts: [ArraySlice<UInt8>], separator: String) -> String? {
+        let text = parts.map { part in
+            String(decoding: part.prefix { (0x20..<0x7F).contains($0) }, as: UTF8.self)
+                .trimmingCharacters(in: .whitespaces)
+        }.filter { !$0.isEmpty }.joined(separator: separator)
+        return text.count >= 3 ? text : nil
+    }
+
+    /// DVD-R and DVD-RW pre-recorded information (format 0Eh). Same rules as `parse_dvd_minus_code` on desktop.
+    static func parseDVDMinusCode(_ response: [UInt8]) -> String? {
+        guard response.count >= 40 else { return nil }
+        let blocks = Array(response[4..<40])
+        guard blocks[16] == 3, blocks[24] == 4 else { return nil }
+        return printable([blocks[17..<23], blocks[25..<31]], separator: "")
+    }
+
+    /// DVD+R and DVD+RW address in pregroove (format 11h): maker, type and revision.
+    static func parseDVDPlusCode(_ response: [UInt8]) -> String? {
+        guard response.count >= 35 else { return nil }
+        let adip = Array(response[4..<35])
+        guard let id = printable([adip[19..<27], adip[27..<30]], separator: "-") else { return nil }
+        return id + String(format: "-%02d", adip[30])
     }
 
     /// READ DISC STRUCTURE (0xAD), Media Type 0x01 (BD), Format 0x00 (General Disc Information / DI).
@@ -331,6 +381,7 @@ public enum MMCCDB {
     public static func recordableKind(_ profile: UInt16) -> String? {
         switch profile {
         case 0x0009, 0x000A, 0x0011, 0x0013, 0x0014, 0x001A, 0x001B: profileName(profile)
+        case 0x0041, 0x0042: "BD-R"
         default: nil
         }
     }

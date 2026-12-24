@@ -663,7 +663,7 @@ impl MmcTransport for VirtualBurnerTransport {
                 buf[12..15].copy_from_slice(&[79, 59, 74]);
                 ScsiResult::success(buf.len())
             }
-            0x5A if is_cd_profile(self.profile) => {
+            0x5A if is_cd_profile(self.profile) || self.profile == PROFILE_DVD_R_SEQ => {
                 let Some(buf) = buffer.filter(|buf| buf.len() >= 60) else {
                     return ScsiResult::success(0);
                 };
@@ -676,6 +676,14 @@ impl MmcTransport for VirtualBurnerTransport {
             0x55 if is_cd_profile(self.profile) => {
                 if let Some(buf) = buffer.filter(|buf| buf.len() >= 18
                     && buf[10] & 15 == 1 && buf[11] == 4 && buf[12] == 8) {
+                    ScsiResult::success(buf.len())
+                } else {
+                    ScsiResult::check_condition(SenseCode { key: 0x05, asc: 0x26, ascq: 0 })
+                }
+            }
+            0x55 if self.profile == PROFILE_DVD_R_SEQ => {
+                if let Some(buf) = buffer.filter(|buf| buf.len() >= 22
+                    && buf[10..14] == [0x60, 0x25, 8, 16] && buf[18..22] == [0, 0, 0, 16]) {
                     ScsiResult::success(buf.len())
                 } else {
                     ScsiResult::check_condition(SenseCode { key: 0x05, asc: 0x26, ascq: 0 })

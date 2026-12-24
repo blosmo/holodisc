@@ -40,7 +40,7 @@ struct BurnSheetView: View {
         BurnPreflight.issue(burnProject, drive: drive, probe: model.driveProbe, discProfile: discProfile)
     }
 
-    /// The person's pack of CDs or DVDs that the next burn uses.
+    /// The person's pack of discs that the next burn uses.
     private var discProfile: DiscProfile? { sessionActive ? nil : model.discProfile(for: burnFormat) }
 
     private var canStartBurn: Bool {
@@ -238,9 +238,7 @@ struct BurnSheetView: View {
                                 NativeBanner(text: report.summary, symbol: "exclamationmark.triangle.fill", tone: .warn)
                             }
                         }
-                        if let format = DiscProfile.Format(burnFormat) {
-                            DiscPackPicker(model: model, format: format).disabled(burning)
-                        }
+                        DiscPackPicker(model: model, format: DiscProfile.Format(burnFormat)).disabled(burning)
                         coverageAndSpeedSection(map: map, probe: probe)
                         advancedOptionsDisclosure(map: map, probe: probe)
                         if settings != PrintSettings(), draft != model.project {
@@ -1130,7 +1128,7 @@ struct BurnSheetView: View {
                          ok: probe.nwaValid && probe.nextWritableAddress == 0)
                     chip(probe.isSingleLayerCapacity ? (probe.detectedDiscFormat?.shortLabel ?? probe.profileName) : "\(probe.freeBlocks) free sectors",
                          ok: probe.isSingleLayerCapacity)
-                    chip(probe.supportsStreamingWrite ? "WRITE(12)" : "WRITE(10)", ok: true)
+                    chip(probe.usesWrite10 ? "WRITE(10)" : "WRITE(12)", ok: true)
                     if let maxX = probe.maxWriteSpeedX {
                         chip("Max \(maxX)×", ok: true)
                     }

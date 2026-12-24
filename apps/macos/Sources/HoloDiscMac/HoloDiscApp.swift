@@ -7,7 +7,7 @@ import HoloDiscCore
 import SwiftUI
 
 #if HOLODISC_NIGHTLY
-let nightlyVersionLabel = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.1") + "-nightly"
+let nightlyVersionLabel = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.2") + "-nightly"
 
 struct NightlyBadge: View {
     var body: some View {

@@ -70,6 +70,7 @@ public struct OpticalDrive: Sendable, Hashable, Identifiable {
 
     /// Only the initial scan may select hardware automatically. A hot-plug
     /// must never replace a dry run or redirect a write to another drive.
+    /// `DriveSelection` adds the one exception: the same drive that comes back after a drop.
     public static func selection(in drives: [OpticalDrive], previous: OpticalDrive?, format: DiscFormat) -> OpticalDrive {
         let simulation = virtualDrive(for: format)
         guard let previous else { return drives.first { !$0.isVirtual } ?? simulation }
@@ -352,8 +353,9 @@ public final class VirtualBurnerTransport: MMCTransport {
             b[1] = 58; b[8] = 0x05; b[9] = 50
             return fill(b)
         case .modeSelect10:
-            guard let buffer, buffer.count >= 18, buffer[10] & 0x0F == 1,
-                  buffer[11] == 4, buffer[12] == 8 else { return .check(0x5, 0x26, 0) }
+            let mode: [UInt8] = MMCCDB.isCDProfile(profile) ? [1, 4, 8] : [0, 0x25, 8]
+            guard let buffer, buffer.count >= 22,
+                  [buffer[10] & 0x0F, buffer[11], buffer[12]] == mode else { return .check(0x5, 0x26, 0) }
             return SCSIResult(ioReturn: 0, status: 0, sense: nil, transferred: UInt64(buffer.count))
         case .readFormatCapacities:
             var b = [UInt8](repeating: 0, count: 12)
@@ -508,6 +510,10 @@ public struct DiscProbe: Sendable, Hashable {
     }
     /// True when the inserted disc is a writable single-layer DVD-R Sequential (`0x0011`) or DVD+R (`0x001B`).
     public var isDVDR: Bool { profile == 0x0011 || profile == 0x001B }
+    /// DVD-R and DVD-RW, sequential. They need a write mode before the first write. DVD+R has none.
+    var isDVDMinusSequential: Bool { profile == 0x0011 || profile == 0x0014 }
+    /// WRITE(12) streaming only on drives that advertise feature 0107h, and never on a CD or DVD-R.
+    public var usesWrite10: Bool { isCD || isDVDMinusSequential || !supportsStreamingWrite }
     public var isCD: Bool { MMCCDB.isCDProfile(profile) }
     public var recordableKind: String? { MMCCDB.recordableKind(profile) }
     public var isSupportedWritableProfile: Bool { isBDRSRM || isDVDR || isCD }
@@ -1272,8 +1278,9 @@ public actor OpticalBurner {
     /// Burn the four setup rings, then measure the same disc without ejecting it. The write is
     /// tried once. The drive stays open in between, so macOS cannot mount the disc and take it.
     public func burnAndMeasure(_ writer: HybridISOWriter, drive: OpticalDrive, simulatedMBs: Double? = nil,
+                               ready: Set<DiscProfile.Format> = DiscProfile.Format.measurementReady,
                                onProgress: @escaping @Sendable (DiscSetupProgress) -> Void) async throws -> DiscMeasurement {
-        try await measuring(drive, simulatedMBs: simulatedMBs, onProgress: onProgress) { transport, isCancelled in
+        try await measuring(drive, simulatedMBs: simulatedMBs, ready: ready, onProgress: onProgress) { transport, isCancelled in
             try BurnSession(transport: transport, isCancelled: isCancelled).run(source: .writer(writer), speed: .max) {
                 onProgress(.burning($0))
             }
@@ -1282,12 +1289,13 @@ public actor OpticalBurner {
 
     /// Measure a disc that is already finished. Sends read-only commands.
     public func measure(_ drive: OpticalDrive,
+                        ready: Set<DiscProfile.Format> = DiscProfile.Format.measurementReady,
                         onProgress: @escaping @Sendable (DiscSetupProgress) -> Void) async throws -> DiscMeasurement {
-        try await measuring(drive, onProgress: onProgress, burn: nil)
+        try await measuring(drive, ready: ready, onProgress: onProgress, burn: nil)
     }
 
     private func measuring(
-        _ drive: OpticalDrive, simulatedMBs: Double? = nil,
+        _ drive: OpticalDrive, simulatedMBs: Double? = nil, ready: Set<DiscProfile.Format>,
         onProgress: @escaping @Sendable (DiscSetupProgress) -> Void,
         burn: (@Sendable (MMCTransport, @escaping @Sendable () -> Bool) throws -> Void)?
     ) async throws -> DiscMeasurement {
@@ -1303,14 +1311,12 @@ public actor OpticalBurner {
             try burn?(transport, isCancelled)
             if drive.isVirtual {
                 // The dry-run drive has no turning disc, so a simulated one answers.
-                guard let maxell = DiscProfile.library.first(where: { $0.id == "library:maxell-cd-r-700" }) else {
-                    throw DiscTimingError.unsupportedDisc("no simulated disc")
-                }
-                transport = try SimulatedDisc(maxell, recorded: CD.sectorsPerLayer)
+                transport = try SimulatedDisc.finished(in: drive)
             }
             var timer = DiscTimer(transport)
             if let disc = transport as? SimulatedDisc { timer.clock = { disc.answeredAt } }
             timer.isCancelled = isCancelled
+            timer.ready = ready
             onProgress(.measuring(0))
             let disc = try timer.inspect()
             let result = try timer.measure(.init(format: disc.format, readable: disc.readable, capacity: disc.capacity)) {
@@ -1721,7 +1727,7 @@ struct BurnSession {
         progress.writingProbe = probe
         if let reason = probe.polarityBlock { throw BurnError.notReady(reason) }
         func radius(_ count: Int) -> Double {
-            if case .writer(let writer) = source, let spiral = writer.cdCalibration.spiral ?? writer.dvdSpiral {
+            if case .writer(let writer) = source, let spiral = writer.cdCalibration.spiral ?? writer.trackSpiral {
                 return spiral.radius(afterClusters: count)
             }
             return switch probe.detectedDiscFormat {
@@ -1772,11 +1778,12 @@ struct BurnSession {
         }
         if isCancelled() { throw BurnError.cancelled }
 
-        if probe.isCD {
+        if probe.isCD || probe.isDVDMinusSequential {
             let response = try read("MODE SENSE(10)", MMCCDB.modeSenseWriteParameters(), length: 64,
                                     minimumLength: 18, cancellable: true)
-            guard var parameters = MMCCDB.cdMode1Parameters(response) else {
-                throw BurnError.command("MODE SENSE(10)", "missing CD Write Parameters page")
+            guard var parameters = probe.isCD ? MMCCDB.cdMode1Parameters(response)
+                : MMCCDB.dvdIncrementalParameters(response) else {
+                throw BurnError.command("MODE SENSE(10)", "missing \(probe.isCD ? "CD" : "DVD") Write Parameters page")
             }
             let select = MMCCDB.modeSelectWriteParameters(length: UInt16(parameters.count))
             let transferred = try parameters.withUnsafeMutableBytes { buffer in
@@ -1831,14 +1838,14 @@ struct BurnSession {
             progress.nominalStartKBs = rates.start
             progress.nominalEndKBs = rates.end
         }
-        let sampleLBAs: [UInt32] = fast || expected != nil ? [0, UInt32(sectors / 2), UInt32(sectors - 1)] : []
+        // A DVD can close without an error and still have an unreadable first block.
+        let sampleLBAs: [UInt32] = fast || expected != nil || probe.isDVDR ? [0, UInt32(sectors / 2), UInt32(sectors - 1)] : []
         progress.requiredSectorCount = sampleLBAs.count
         var samples: [UInt32: [UInt8]] = [:]
 
         if isCancelled() { throw BurnError.cancelled }
         progress.stage = .writing
-        // WRITE(12) streaming only on drives that advertise feature 0107h.
-        var useWrite10 = probe.isCD || !probe.supportsStreamingWrite
+        var useWrite10 = probe.usesWrite10
         var batchSize = max(1, writeBatchClusters)
         // The larger first write can be sent again in smaller parts when a drive refuses it.
         // A measured CD gets one attempt only, so it starts with the small size.

@@ -13,9 +13,9 @@ const MAX_READS: usize = 256;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinishedDisc {
-    /// `cdr700` or `dvdr`.
+    /// `cdr700`, `dvdr` or `bdr`.
     pub format: &'static str,
-    /// `CD-R`, `CD-RW`, `DVD-R`, `DVD+R`, …
+    /// `CD-R`, `CD-RW`, `DVD-R`, `DVD+R`, `BD-R`, …
     pub kind: &'static str,
     pub media_id: Option<String>,
     /// Sectors that can be read back.
@@ -33,6 +33,7 @@ fn kind(profile: u16) -> Option<(&'static str, &'static str)> {
         0x0013 | 0x0014 => ("dvdr", "DVD-RW"),
         0x001A => ("dvdr", "DVD+RW"),
         0x001B => ("dvdr", "DVD+R"),
+        0x0041 | 0x0042 => ("bdr", "BD-R"),
         _ => return None,
     })
 }
@@ -54,10 +55,11 @@ fn query(t: &mut dyn MmcTransport, cdb: &[u8], length: usize) -> Option<Vec<u8>>
     None
 }
 
-/// The manufacturer code pressed into a CD-R, CD-RW, DVD-R or DVD+R.
+/// The manufacturer code pressed into a recordable disc.
 pub fn media_code(t: &mut dyn MmcTransport, kind: &str) -> Option<String> {
     match kind {
         "CD-R" | "CD-RW" => mmc::parse_atip_code(&query(t, &mmc::read_atip(32), 32)?),
+        "BD-R" => mmc::parse_bd_disc_media_id(&query(t, &mmc::read_bd_disc_information(256), 256)?),
         "DVD-R" | "DVD-RW" => mmc::parse_dvd_minus_code(&query(t, &mmc::read_dvd_structure(0x0E, 44), 44)?),
         _ => mmc::parse_dvd_plus_code(&query(t, &mmc::read_dvd_structure(0x11, 260), 260)?),
     }
@@ -72,8 +74,16 @@ pub fn inspect(t: &mut dyn MmcTransport) -> Result<FinishedDisc, String> {
     if let Some((recordable, _)) = atip {
         profile = recordable;
     }
+    // A finished DVD-R answers as DVD-ROM, and a finished BD-R can answer as BD-ROM. Only a
+    // recordable disc has the maker's code, so a pressed film is still refused.
+    if profile == 0x0010 {
+        profile = if media_code(t, "DVD-R").is_some() { 0x0011 } else if media_code(t, "DVD+R").is_some() { 0x001B } else { 0 };
+    } else if profile == 0x0040 {
+        let info = query(t, &mmc::read_bd_disc_information(256), 256).unwrap_or_default();
+        profile = if mmc::parse_bd_polarity(&info).is_some() { 0x0041 } else { 0 };
+    }
     let (format, kind) = kind(profile)
-        .ok_or("Put in a finished CD-R or DVD-R from the pack you want to set up.")?;
+        .ok_or("Put in a finished CD-R, DVD-R, DVD+R or BD-R from the pack you want to set up.")?;
     let info = query(t, &mmc::read_disc_information(34), 34).unwrap_or_default();
     if info.len() < 3 || info[2] & 3 == 0 {
         return Err("This disc is blank. Put in a finished disc from the same pack.".into());
@@ -84,6 +94,7 @@ pub fn inspect(t: &mut dyn MmcTransport) -> Result<FinishedDisc, String> {
     let capacity = match (format, atip) {
         ("cdr700", Some((_, sectors))) => sectors,
         ("cdr700", None) => return Err("The drive could not read this disc's code.".into()),
+        ("bdr", _) => 12_219_392,
         (_, _) if kind.starts_with("DVD-") => 2_297_888,
         _ => 2_295_104,
     };
@@ -127,13 +138,20 @@ mod tests {
     use crate::transport::ScsiResult;
 
     #[derive(Default)]
-    struct Recorder { log: Vec<Vec<u8>>, blank: bool }
+    struct Recorder { log: Vec<Vec<u8>>, blank: bool, dvd_rom: bool, pressed: bool }
 
     impl MmcTransport for Recorder {
         fn execute(&mut self, cdb: &[u8], _: TransferDirection, buffer: Option<&mut [u8]>, _: u32) -> ScsiResult {
             self.log.push(cdb.to_vec());
             let reply: Vec<u8> = match cdb[0] {
-                0x46 => vec![0, 0, 0, 4, 0, 0, 0, 0x09],
+                0x46 => vec![0, 0, 0, 4, 0, 0, 0, if self.dvd_rom { 0x10 } else { 0x09 }],
+                0xAD if self.dvd_rom && !self.pressed && cdb[7] == 0x0E => {
+                    let mut d = vec![0; 44];
+                    d[4 + 16] = 3; d[4 + 17..4 + 23].copy_from_slice(b"CMC MA");
+                    d[4 + 24] = 4; d[4 + 25..4 + 31].copy_from_slice(b"G. AM3");
+                    d
+                }
+                0xAD => return ScsiResult { ok: false, ..ScsiResult::success(0) },
                 0x51 => vec![0, 32, if self.blank { 0 } else { 0x0E }],
                 0x25 => [351_999u32.to_be_bytes(), 2048u32.to_be_bytes()].concat(),
                 0x43 => { let mut d = vec![0; 28]; d[1] = 26; d[6] = 0x80; d[8..11].copy_from_slice(&[97, 26, 66]); d[12..15].copy_from_slice(&[79, 59, 69]); d }
@@ -160,6 +178,13 @@ mod tests {
             assert!(matches!(cdb[0], 0x00 | 0x12 | 0x25 | 0x43 | 0x46 | 0x51 | 0xA8 | 0xBB), "{cdb:02x?}");
         }
         assert!(timed_reads(&mut t, &[0; 257], Instant::now()).is_err());
+    }
+
+    #[test]
+    fn measures_a_finished_dvd_that_answers_as_dvd_rom() {
+        let disc = inspect(&mut Recorder { dvd_rom: true, ..Default::default() }).unwrap();
+        assert_eq!((disc.format, disc.kind, disc.media_id.as_deref(), disc.capacity), ("dvdr", "DVD-R", Some("CMC MAG. AM3"), 2_297_888));
+        assert!(inspect(&mut Recorder { dvd_rom: true, pressed: true, ..Default::default() }).is_err());
     }
 
     #[test]

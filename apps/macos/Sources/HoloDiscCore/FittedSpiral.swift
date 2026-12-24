@@ -25,7 +25,7 @@ public struct SpiralFit: Sendable, Hashable {
 
 public enum SpiralFitError: Error, Equatable { case invalidCorrection, invalidFit }
 
-/// The track of a measured CD or DVD. Port of `fittedSpiral` in `src/bd/mediaStock.ts`:
+/// The track of a measured CD, DVD or Blu-ray. Port of `fittedSpiral` in `src/bd/mediaStock.ts`:
 /// the same steps in the same order, so every platform puts a sector at the same place.
 public final class FittedSpiral: Sendable {
     public let fit: SpiralFit
@@ -40,7 +40,7 @@ public final class FittedSpiral: Sendable {
             throw SpiralFitError.invalidCorrection
         }
         let inner = fit.inner, outer = fit.outer, span = outer - inner
-        guard fit.format != .bdr25, steps > 0, fit.pitch.count == 3,
+        guard steps > 0, fit.pitch.count == 3,
               ([inner, outer, fit.sectorLengthMm] + fit.pitch).allSatisfy(\.isFinite),
               inner >= 20, outer <= 60, span > 0, fit.sectors > 0,
               fit.sectorLengthMm > 0, fit.sectorLengthMm <= 25,
@@ -89,6 +89,14 @@ public final class FittedSpiral: Sendable {
     public func locate(sector: Double) -> (radius: Double, theta: Double) {
         var hint = 0
         return locate(sector: sector, hint: &hint)
+    }
+
+    /// Radius change for each radian of rotation at `radius`.
+    func radiusPerRadian(at radius: Double) -> Double {
+        let x = (radius - fit.inner) / (fit.outer - fit.inner)
+        let pitch = scale * (1 + x * (fit.pitch[0] + x * (fit.pitch[1] + x * fit.pitch[2])))
+        // The twist turns the picture too. Its share is far below one part in a thousand.
+        return pitch / (2 * .pi)
     }
 
     public func radius(afterClusters clusters: Int) -> Double {

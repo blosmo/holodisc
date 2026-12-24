@@ -295,3 +295,18 @@ test("a saved pack burns a full CD at true size and in full detail, and changes 
   assert.deepEqual([saved, none, half].map((s) => s.usesDirectPhysicalRadius), [true, false, false]);
   assert.deepEqual([saved.radialBins, saved.angularBins, saved.fieldU8.length], [680, 4096, 680 * 4096]);
 });
+
+test("a saved Blu-ray pack burns on its measured track, at true size and without the older presets", async () => {
+  const { hub: _, ...product } = discLibrary.find((p) => p.format === "bdr")!;
+  const doc = { ...cdProject(flatPicture(64, 64)), format: "bdr" as const, mediaPreset: "cmcmagBA5" as const, spiralShearTrimDeg: 7 };
+  const spec = (project: Parameters<typeof composeBurnField>[0]) => buildNativeStreamSpec(planStudioImage({
+    doc: project, field: composeBurnField(project), clusters: studioTargetClusters(project),
+    mediaFiles: [], diskMixtapeFiles: [], mediaPosition: "inner",
+  }));
+  const [saved, none] = [await spec({ ...doc, discProfile: product }), await spec(doc)];
+  assert.deepEqual([saved.fittedBdStock?.inner, saved.fittedBdStock?.outer], [product.innerMm, product.outerMm]);
+  assert.equal(saved.spiralShearTrimDeg, 0);
+  assert.deepEqual([saved.rCov0Mm, saved.rCov1Mm], [saved.rMinMm, saved.rMaxMm]);
+  assert.equal(none.fittedBdStock, undefined);
+  assert.equal(none.spiralShearTrimDeg, 7);
+});

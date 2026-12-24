@@ -388,8 +388,8 @@ public struct HybridISOWriter: Sendable {
     public let field: HologramField
     public let createdAt: Date
     let cdCalibration: CD.Calibration
-    /// The measured track for a DVD burn. Nil keeps the nominal geometry and the carrier ladder.
-    let dvdSpiral: FittedSpiral?
+    /// The measured track for a DVD or Blu-ray burn. Nil keeps the preset geometry.
+    let trackSpiral: FittedSpiral?
     /// The person's disc profile, when this image was made for one.
     public let discProfile: DiscProfile?
     /// Pre-built metadata sectors keyed by LBA.
@@ -398,7 +398,7 @@ public struct HybridISOWriter: Sendable {
     public init(project: DiscProject, field: HologramField, createdAt: Date = Date(),
                 cdCalibration: CD.Calibration = CD.nominalCalibration) throws {
         try self.init(project: project, field: field, createdAt: createdAt, cdCalibration: cdCalibration,
-                      dvdSpiral: nil, discProfile: nil, exactRadii: false)
+                      trackSpiral: nil, discProfile: nil, exactRadii: false)
     }
 
     /// An image for one measured pack of discs: its track geometry and the balanced symbols.
@@ -417,7 +417,7 @@ public struct HybridISOWriter: Sendable {
             calibration = CD.Calibration(spiral: spiral, plainRing: profile.plainRing)
         }
         try self.init(project: project, field: field, createdAt: createdAt, cdCalibration: calibration,
-                      dvdSpiral: profile.format == .dvd ? spiral : nil, discProfile: profile,
+                      trackSpiral: profile.format == .cd ? nil : spiral, discProfile: profile,
                       exactRadii: project.drawsTrueSize(profile))
     }
 
@@ -426,18 +426,20 @@ public struct HybridISOWriter: Sendable {
     public static func setupDisc(_ format: DiscProfile.Format, plainRing: Bool,
                                  createdAt: Date = Date()) throws -> HybridISOWriter {
         let project = DiscProject(title: "DISC SETUP", views: 1, discSpan: .full, renderStyle: .crispHologram,
-                                  mediaPreset: format == .cd ? .cdR700 : .dvdR47)
+                                  mediaPreset: format.blankPreset)
         var calibration = CD.Calibration(encoding: .balancedV1)
         calibration.plainRing = plainRing
-        let dvd = format == .cd ? nil : try FittedSpiral(SpiralFit(
+        let dvd = format != .dvd ? nil : try FittedSpiral(SpiralFit(
             format: .dvdr47, sectors: DVD.sectorsPerLayer, sectorLengthMm: DiscProfile.Format.dvd.sectorLengthMm,
             inner: DVD.innerRadiusMm, outer: DVD.outerRadiusMm, pitch: [0, 0, 0]))
         return try HybridISOWriter(project: project, field: DiscProfile.setupRingField(format), createdAt: createdAt,
-                                   cdCalibration: calibration, dvdSpiral: dvd, discProfile: nil, exactRadii: true)
+                                   cdCalibration: calibration, trackSpiral: dvd, discProfile: nil, exactRadii: true,
+                                   atMost: format.setupClusters)
     }
 
     private init(project: DiscProject, field: HologramField, createdAt: Date, cdCalibration: CD.Calibration,
-                 dvdSpiral: FittedSpiral?, discProfile: DiscProfile?, exactRadii: Bool) throws {
+                 trackSpiral: FittedSpiral?, discProfile: DiscProfile?, exactRadii: Bool,
+                 atMost: Int = .max) throws {
         for media in project.mediaFiles {
             guard media.url.isFileURL else {
                 throw HybridISOError.invalidMediaFile("“\(media.discPath)” must be a local file URL")
@@ -453,12 +455,12 @@ public struct HybridISOWriter: Sendable {
         self.field = field
         self.createdAt = createdAt
         self.cdCalibration = cdCalibration
-        self.dvdSpiral = dvdSpiral
+        self.trackSpiral = trackSpiral
         self.discProfile = discProfile
         let trimsOuterMargin = project.trimUnusedOuterMargin && project.discSpan == .full
         let activeOuter = trimsOuterMargin ? field.activeOuterRadiusMm() : nil
         let total = project.discClusters(activeOuterRadiusMm: activeOuter, cdCalibration: cdCalibration,
-                                         dvdSpiral: dvdSpiral)
+                                         trackSpiral: trackSpiral, atMost: atMost)
         guard total <= project.discFormat.clustersPerLayer else { throw HybridISOError.exceedsLayer(clusters: total) }
         let totalSectors = total * BD.sectorsPerCluster
         let hasMedia = !project.mediaFiles.isEmpty
@@ -517,7 +519,8 @@ public struct HybridISOWriter: Sendable {
             entries.append(.init(discPath: f.name, lba: f.lba, sizeBytes: f.sizeBytes, mediaIndex: nil))
         }
         let map = project.radialMap(metadataClusters: metadataClusters, activeOuterRadiusMm: activeOuter,
-                                    cdCalibration: cdCalibration, dvdSpiral: dvdSpiral, exactRadii: exactRadii)
+                                    cdCalibration: cdCalibration, trackSpiral: trackSpiral, exactRadii: exactRadii,
+                                    atMost: atMost)
         plan = HybridISOPlan(
             volumeId: Self.volumeIdentifier(project.title), totalClusters: total, metadataEndLBA: layout.end,
             dataStartLBA: dataStart, mediaStartLBA: mediaStart, mediaEndLBA: mediaStart.map { $0 + mediaSectors },
@@ -533,12 +536,16 @@ public struct HybridISOWriter: Sendable {
     }
 
     var dvdProfilePlan: DVDProfilePlan? {
-        dvdSpiral.map {
+        guard project.discFormat == .dvdr47 else { return nil }
+        return trackSpiral.map {
             DVDProfilePlan(field: field, spiral: $0,
                            rows: plan.usesDirectPhysicalRadius ? field.rMinMm...field.rMaxMm : plan.radialMap.coveredRadiusMm,
                            artwork: plan.radialMap.hologramRange)
         }
     }
+
+    /// The measured track of a BD-R. Nil uses the project's stock preset.
+    var bluRayTrack: FittedSpiral? { project.discFormat == .bdr25 ? trackSpiral : nil }
 
     /// Metadata sector at `lba` (nil when the sector is data or pattern).
     public func metadataSector(_ lba: Int) -> [UInt8]? { metadata[lba] }
@@ -1429,7 +1436,10 @@ final class ParallelClusterPipeline: @unchecked Sendable {
             let spiral = BluRaySpiralGeometry(preset: writer.project.mediaPreset,
                                               shearTrimDeg: writer.project.spiralShearTrimDeg)
             let endBit = Double(writer.plan.totalClusters) * Double(BD.channelBitsPerRUB)
-            let covered = spiral.r0...max(spiral.r0 + 1e-9, spiral.point(atChannelBit: endBit).radiusMm)
+            let track = writer.bluRayTrack
+            let inner = track?.fit.inner ?? spiral.r0
+            let covered = inner...max(inner + 1e-9, track?.radius(afterClusters: writer.plan.totalClusters)
+                                      ?? spiral.point(atChannelBit: endBit).radiusMm)
             self.lut = PreparedFieldLUT(writer: writer, spiral: spiral, covered: covered,
                                         directPhysical: writer.plan.usesDirectPhysicalRadius)
         }
@@ -1600,6 +1610,17 @@ final class ParallelClusterPipeline: @unchecked Sendable {
                     }
                 }
             } else if var planCopy = lut?.cPlan {
+                // On a measured disc each cluster starts where the drive found the track.
+                var trackPoints: [hd_track_point_t] = []
+                if let track = writer.bluRayTrack {
+                    planCopy.spiral_r0 = track.fit.inner
+                    planCopy.spiral_r1 = track.fit.outer
+                    var hint = 0
+                    trackPoints = (nextCluster..<nextCluster + count).map { cluster in
+                        let p = track.locate(sector: Double(cluster * BD.sectorsPerCluster), hint: &hint)
+                        return hd_track_point_t(r: p.radius, theta: p.theta, b: track.radiusPerRadian(at: p.radius))
+                    }
+                }
                 // Generate all BD-R hologram sectors in this batch in parallel across CPU cores.
                 let batchStart = UInt32(nextCluster)
                 let batchCount = Int32(count)
@@ -1611,6 +1632,7 @@ final class ParallelClusterPipeline: @unchecked Sendable {
                 struct WorkerDispatch: @unchecked Sendable {
                     let planPtr: UnsafePointer<hd_cluster_plan_t>
                     let maskPtr: UnsafePointer<UInt32>?
+                    let trackPtr: UnsafePointer<hd_track_point_t>?
                     let nextPtr: UnsafeMutablePointer<Int32>
                     let scratchBase: UnsafeMutablePointer<UInt8>
                     let dstBytes: UnsafeMutablePointer<UInt8>
@@ -1622,25 +1644,28 @@ final class ParallelClusterPipeline: @unchecked Sendable {
 
                 withUnsafePointer(to: &planCopy) { planPtr in
                     holoMasks.withUnsafeBufferPointer { maskBuf in
+                        trackPoints.withUnsafeBufferPointer { trackBuf in
                         withUnsafeMutablePointer(to: &atomicNext) { nextPtr in
                             let ctx = WorkerDispatch(
-                                planPtr: planPtr, maskPtr: maskBuf.baseAddress, nextPtr: nextPtr,
+                                planPtr: planPtr, maskPtr: maskBuf.baseAddress,
+                                trackPtr: trackBuf.isEmpty ? nil : trackBuf.baseAddress, nextPtr: nextPtr,
                                 scratchBase: scratchBase, dstBytes: dstBytes,
                                 batchStart: batchStart, batchCount: batchCount, firstPSN: firstPSN,
                                 strideChunk: strideChunk
                             )
                             if workers <= 1 {
                                 hd_worker_process_batch(ctx.planPtr, ctx.batchStart, ctx.batchCount, ctx.firstPSN,
-                                                        ctx.maskPtr, ctx.nextPtr, ctx.strideChunk,
+                                                        ctx.maskPtr, ctx.trackPtr, ctx.nextPtr, ctx.strideChunk,
                                                         ctx.scratchBase, ctx.dstBytes)
                             } else {
                                 DispatchQueue.concurrentPerform(iterations: workers) { workerId in
                                     let workerScratch = ctx.scratchBase.advanced(by: workerId * BD.payloadBytesPerCluster)
                                     hd_worker_process_batch(ctx.planPtr, ctx.batchStart, ctx.batchCount, ctx.firstPSN,
-                                                            ctx.maskPtr, ctx.nextPtr, ctx.strideChunk,
+                                                            ctx.maskPtr, ctx.trackPtr, ctx.nextPtr, ctx.strideChunk,
                                                             workerScratch, ctx.dstBytes)
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -1836,7 +1861,10 @@ public final class ClusterStream {
         let spiral = BluRaySpiralGeometry(preset: writer.project.mediaPreset,
                                           shearTrimDeg: writer.project.spiralShearTrimDeg)
         let endBit = Double(writer.plan.totalClusters) * Double(BD.channelBitsPerRUB)
-        let covered = spiral.r0...max(spiral.r0 + 1e-9, spiral.point(atChannelBit: endBit).radiusMm)
+        let track = writer.bluRayTrack
+        let inner = track?.fit.inner ?? spiral.r0
+        let covered = inner...max(inner + 1e-9, track?.radius(afterClusters: writer.plan.totalClusters)
+                                  ?? spiral.point(atChannelBit: endBit).radiusMm)
         let directPhysical = writer.plan.usesDirectPhysicalRadius
         let crisp = writer.project.renderStyle == .crispHologram
         let sculpted = writer.project.renderStyle == .sculpted3D
@@ -1902,7 +1930,12 @@ public final class ClusterStream {
             for frame in 0..<BluRayPayloadLayout.recordingFrames {
                 let entries = BluRayPayloadLayout.framePayloads[frame]
                 let baseBit = clusterBit + BluRayPayloadLayout.frameBaseChannelBits[frame]
-                let (rPhys, theta0Raw) = spiral.point(atChannelBit: baseBit)
+                let rPhys: Double, theta0Raw: Double
+                if let track {
+                    (rPhys, theta0Raw) = track.locate(sector: baseBit * BD.channelBitLengthMm / BD.sectorTrackLengthMm)
+                } else {
+                    (rPhys, theta0Raw) = spiral.point(atChannelBit: baseBit)
+                }
                 let rDesign = min(rMax - 1e-9, DiscProject.designRadius(physical: rPhys, covered: covered,
                                                                         directPhysical: directPhysical))
                 guard covered.contains(rPhys), rDesign >= rMin else { continue }

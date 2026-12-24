@@ -5,7 +5,7 @@ import HoloDiscCore
 enum DiscSetupCopy {
     // First launch
     static let welcomeTitle = "Welcome to HoloDisc"
-    static let welcome = "Design a picture, then burn it onto a disc. HoloDisc helps you set up CDs and DVDs when you burn."
+    static let welcome = "Design a picture, then burn it onto a disc. HoloDisc helps you set up your discs when you burn."
     static let startDesigning = "Start designing"
     static let setUpMyDiscs = "Set up my discs"
 
@@ -14,24 +14,32 @@ enum DiscSetupCopy {
         switch state {
         case .noDrive: "Connect your disc burner"
         case .checking: "Checking the disc…"
-        case .empty, .other: "Put in a blank CD"
+        case .empty, .other: "Put in a blank disc"
         case .blank: "Burn a test disc"
-        case .finished: "Measure this CD"
-        case .dvd: "Choose your DVD"
+        case .finished: "Measure this disc"
+        case .list: "Choose your disc"
         case .problem: "HoloDisc can't use this disc"
         }
     }
     /// A problem has its own reason instead.
-    static func text(_ state: DiscSetupState) -> String {
+    static func text(_ state: DiscSetupState, _ format: DiscProfile.Format = .cd) -> String {
         switch state {
         case .noDrive: "HoloDisc finds it on its own."
         case .checking: "This takes a few seconds."
         case .empty: "Use one from the pack you want to print on."
-        case .blank: "It shows HoloDisc how this pack is made, so your pictures come out straight. You do this once per pack. It takes about 10 minutes."
-        case .finished: "Use a full CD from the pack you want to print on. This takes about 2 minutes and changes nothing on it."
-        case .dvd: "HoloDisc can't measure DVDs yet, so pick yours from the list."
-        case .other: "Only CDs and DVDs need this setup."
+        case .blank: "It shows HoloDisc how this pack is made, so your pictures come out straight. You do this once per pack. \(burnTime(format))"
+        case .finished: "Use a full disc from the pack you want to print on. This takes 2 to 3 minutes and changes nothing on it."
+        case .list: "HoloDisc can't measure this type of disc yet, so pick yours from the list."
+        case .other: "Use a CD-R, DVD-R, DVD+R or BD-R. This disc is another type."
         case .problem: ""
+        }
+    }
+    /// How long the test burn and the measurement take together.
+    private static func burnTime(_ format: DiscProfile.Format) -> String {
+        switch format {
+        case .cd: "It takes about 10 minutes."
+        case .dvd: "It takes about 15 minutes."
+        case .bd: "It takes about 30 minutes."
         }
     }
     static let burnTest = "Burn test disc"
@@ -67,9 +75,14 @@ enum DiscSetupCopy {
     static let faint = "HoloDisc measured this pack, but its discs don't show a clear picture in this drive. Try another brand."
 
     // Ready
-    static func ready(_ format: DiscProfile.Format) -> String { format == .cd ? "Your CDs are ready" : "Your DVDs are ready" }
+    static func ready(_ format: DiscProfile.Format) -> String {
+        switch format {
+        case .cd: "Your CDs are ready"
+        case .dvd: "Your DVDs are ready"
+        case .bd: "Your Blu-rays are ready"
+        }
+    }
     static func saved(_ name: String) -> String { "HoloDisc saved this pack as “\(name)” and uses it when you burn." }
-    static func suggestedName(kind: String) -> String { "\(kind) pack" }
 
     // Problems
     static let problemTitle = "Setup didn't finish"
@@ -86,7 +99,7 @@ enum DiscSetupCopy {
 
     // Settings
     static let packs = "Disc packs"
-    static let noPacks = "Set up a pack of CDs or DVDs once. HoloDisc remembers it."
+    static let noPacks = "Set up a pack of discs once. HoloDisc remembers it."
     static let setUpPack = "Set up a pack"
     static let importPack = "Import…"
     static let exportPack = "Export…"

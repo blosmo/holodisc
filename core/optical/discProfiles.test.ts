@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
-  checkProfile, discLibrary, libraryFor, measuredProfile, profileImageOptions, profilesFor, profileStock,
+  checkProfile, discLibrary, libraryFor, measuredProduct, measuredProfile, packCode, profileImageOptions, profilesFor, profileStock,
   setupRingField, type DiscProfile,
 } from "./discProfiles";
 import { generateIsoClusters } from "./isoWriter";
@@ -31,12 +31,15 @@ function goldenCases() {
   return ([
     [{ ...product("maxell-cd-r-700"), twistDeg: 1.5, plainRing: true }, 10000, [40, 1600, 3520, 9000]],
     [{ ...product("tyg03"), twistDeg: -2 }, 60000, [40, 9000, 33000, 59000]],
+    [{ ...product("mkm-bd-r-verbatim-ime"), twistDeg: 1.25 }, 370000, []],
   ] as const).map(([profile, clusters, pick]) => {
     const spiral = fittedSpiral(profileStock(profile));
-    const positions = [0, 1, 999.5, 50000, 123456, clusters * 32 - 1].map((sector) => {
+    const positions = [0, 1, 999.5, 50000, 123456, ...(clusters > 300000 ? [6000000] : []), clusters * 32 - 1].map((sector) => {
       const { radiusMm, thetaRad } = spiral.locateSector(sector);
       return { sector, radiusMm, thetaRad };
     });
+    // Blu-ray clusters depend on the ones before them, so only the track positions are shared.
+    if (!pick.length) return { profile, clusters, positions, field: "wedges", hashes: {} };
     const shape = wedges(profile.format === "cdr700" ? 25 : 24);
     const field = { ...shape, cell: { carrier: { bytes: [0xaa] }, filler: { bytes: [0] } } } as unknown as MultiviewField;
     const wanted = new Set<number>(pick);
@@ -51,7 +54,7 @@ function goldenCases() {
 
 describe("disc profiles", () => {
   it("names every library product and accepts each one", () => {
-    expect(discLibrary).toHaveLength(29);
+    expect(discLibrary).toHaveLength(35);
     for (const { hub, ...profile } of discLibrary) expect(checkProfile(profile)).toEqual(profile);
     expect(product("verbatim-dvd-plus-r-azo-43498").name).toBe("Verbatim DVD+R AZO 43498");
     expect(product("ritek-cd-rw-excellent-x").name).toBe("Ritek CD-RW Excellent X");
@@ -87,10 +90,34 @@ describe("disc profiles", () => {
     expect(checkProfile(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
   });
 
+  it("trusts a DVD-R's code only while the disc is blank", () => {
+    // Real numbers: the first test DVD, measured again after the drive reported another code.
+    const measured = { ...product("tyg03"), innerMm: 23.93409, outerMm: 57.98717, source: "measured" as const };
+    const reloaded = { ...measured, mediaId: packCode("DVD-R", "CMC MAG. AM3") };
+    expect(reloaded.mediaId).toBe("");
+    expect(profilesFor([reloaded], "dvdr", "DVD-R", "TYG03")).toEqual([reloaded]);
+    expect(measuredProduct(reloaded)?.name).toBe(product("tyg03").name);
+    expect(measuredProduct({ ...measured, mediaId: "CMC MAG. AM3" })?.name).toBe(product("tyg03").name);
+    expect(measuredProduct({ ...measured, outerMm: 57.9 })).toBeUndefined();
+    expect(packCode("DVD-R", "CMC MAG. AM3", "TYG03")).toBe("TYG03");
+    expect(packCode("DVD+R", "RITEK-F16-01", "OTHER")).toBe("RITEK-F16-01");
+    expect(packCode("CD-R", "97:26.66")).toBe("97:26.66");
+  });
+
+  it("names a measured pack after its track, never after its code", () => {
+    const { innerMm, outerMm } = { innerMm: 23.986975, outerMm: 57.987942 }; // The first real Blu-ray test disc.
+    const [verbatim] = libraryFor("BD-R", "CMCMAG BA5");
+    expect(measuredProduct({ ...verbatim, innerMm, outerMm, pitch: [0, 0, 0] })).toBeUndefined();
+    expect(measuredProduct(verbatim)?.name).toBe(verbatim.name);
+    expect(measuredProduct(product("maxell-cd-r-700"))?.name).toBe("Maxell CD-R 700 MB");
+    // These two DVD+R products differ by 4°, so neither name is certain.
+    expect(measuredProduct(product("philips-dvd-plus-r"))).toBeUndefined();
+  });
+
   it("refuses values that no disc could have", () => {
     const good = product("tyg03");
     for (const bad of [null, {}, { ...good, name: " " }, { ...good, innerMm: 30 }, { ...good, outerMm: NaN }, { ...good, twistDeg: 90 },
-      { ...good, sectors: 1.5 }, { ...good, pitch: [0, 0] }, { ...good, kind: "CD-R" }, { ...good, format: "bdr" }]) {
+      { ...good, sectors: 1.5 }, { ...good, pitch: [0, 0] }, { ...good, kind: "CD-R" }, { ...good, format: "bdr" }, { ...product("ime-bx6a031"), kind: "BD-RE" }]) {
       expect(() => checkProfile(bad)).toThrow();
     }
   });

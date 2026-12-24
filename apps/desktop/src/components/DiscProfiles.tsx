@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { checkProfile, type DiscProfile } from "@holodisc/optical/discProfiles";
+import { checkProfile, type DiscProfile, type ProfileFormat } from "@holodisc/optical/discProfiles";
 import { chooseDiscProfile, deleteDiscProfile, newProfileId, saveDiscProfile, useProfileStore } from "../lib/discProfileStore";
 import { setupCopy } from "../lib/discSetup";
 
@@ -70,7 +70,7 @@ export function DiscProfiles({ onSetup }: { onSetup: (again?: DiscProfile) => vo
   return <div className="settings-group">
     <h3>Disc packs</h3>
     <div className="boxed-list disc-profiles">
-      {!profiles.length && <p>Set up a pack of CDs or DVDs once. HoloDisc remembers it.</p>}
+      {!profiles.length && <p>Set up a pack of discs once. HoloDisc remembers it.</p>}
       {profiles.map((p) => <div key={p.id} className="disc-profile">
         <button type="button" aria-expanded={open === p.id} onClick={() => setOpen(open === p.id ? null : p.id)}>
           <strong>{p.name}</strong>
@@ -90,7 +90,7 @@ export function DiscProfiles({ onSetup }: { onSetup: (again?: DiscProfile) => vo
 
 /** Burn sheet: which pack is in the drive. */
 export function DiscProfilePicker({ format, active, onSetup }: {
-  format: "cdr700" | "dvdr"; active: DiscProfile | undefined; onSetup: () => void;
+  format: ProfileFormat; active: DiscProfile | undefined; onSetup: () => void;
 }) {
   const { profiles, chosen } = useProfileStore();
   const mine = profiles.filter((p) => p.format === format);

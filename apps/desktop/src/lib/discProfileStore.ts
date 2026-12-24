@@ -16,7 +16,7 @@ export function parseStore(raw: string | null): ProfileStore {
     const profiles = value.profiles.flatMap((p: unknown) => { try { return [checkProfile(p)]; } catch { return []; } });
     const pick = (f: ProfileFormat) => value.chosen?.[f] === null || profiles.some((p: DiscProfile) => p.id === value.chosen?.[f] && p.format === f)
       ? { [f]: value.chosen[f] } : {};
-    return { profiles, chosen: { ...pick("cdr700"), ...pick("dvdr") } };
+    return { profiles, chosen: { ...pick("cdr700"), ...pick("dvdr"), ...pick("bdr") } };
   } catch { return empty; }
 }
 
@@ -60,7 +60,7 @@ export function chooseDiscProfile(format: ProfileFormat, id: string | null) {
 
 /** The profile for the next burn. A disc with a different maker's code never uses the last one. */
 export function activeProfile(store: ProfileStore, format: string, probe?: Pick<DiscProbe, "mediaId" | "profile"> | null) {
-  if (format !== "cdr700" && format !== "dvdr") return undefined;
+  if (format !== "cdr700" && format !== "dvdr" && format !== "bdr") return undefined;
   const id = store.chosen[format];
   if (!id) return undefined;
   const kind = probe ? discKind(probe.profile) : null;
@@ -68,7 +68,7 @@ export function activeProfile(store: ProfileStore, format: string, probe?: Pick<
 }
 
 export function discKind(profile: number): string | null {
-  return ({ 0x09: "CD-R", 0x0a: "CD-RW", 0x11: "DVD-R", 0x13: "DVD-RW", 0x14: "DVD-RW", 0x1a: "DVD+RW", 0x1b: "DVD+R" } as Record<number, string>)[profile] ?? null;
+  return ({ 0x09: "CD-R", 0x0a: "CD-RW", 0x11: "DVD-R", 0x13: "DVD-RW", 0x14: "DVD-RW", 0x1a: "DVD+RW", 0x1b: "DVD+R", 0x41: "BD-R", 0x42: "BD-R" } as Record<number, string>)[profile] ?? null;
 }
 
 export const newProfileId = () => crypto.randomUUID();

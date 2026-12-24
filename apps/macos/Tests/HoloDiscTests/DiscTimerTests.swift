@@ -4,10 +4,14 @@ import os
 import Testing
 @testable import HoloDiscCore
 
+private extension Array {
+    subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
+}
+
 /// Every test here uses a simulated drive. None can reach hardware.
 @Suite("Disc timing")
 struct DiscTimerTests {
-    private static let changesNothing: Set<UInt8> = [0x00, 0x12, 0x43, 0x46, 0x51, 0x52, 0xA8, 0xBB]
+    private static let changesNothing: Set<UInt8> = [0x00, 0x12, 0x43, 0x46, 0x51, 0x52, 0xA8, 0xAD, 0xBB]
 
     private func maxell() throws -> DiscProfile {
         try #require(DiscProfile.library.first { $0.id == "library:maxell-cd-r-700" })
@@ -106,12 +110,96 @@ struct DiscTimerTests {
         }
     }
 
-    @Test func refusesDVDsUntilOneIsConfirmed() throws {
-        #expect(!dvdTimingReady)
-        let dvd = try #require(DiscProfile.library.first { $0.id == "library:tyg03" })
-        let disc = try SimulatedDisc(dvd, recorded: 2_200_000)
-        #expect(throws: DiscTimingError.self) { _ = try makeTimer(disc).inspect() }
+    @Test func refusesADiscTypeThatIsSwitchedOff() throws {
+        let disc = try SimulatedDisc(stock("tyg03"), recorded: 2_200_000)
+        var timer = makeTimer(disc)
+        timer.ready = [.cd]
+        #expect(throws: DiscTimingError.self) { _ = try timer.inspect() }
         #expect(!disc.log.contains { $0[0] == 0xA8 })
+    }
+
+    private func stock(_ slug: String) throws -> DiscProfile {
+        try #require(DiscProfile.library.first { $0.id == "library:\(slug)" })
+    }
+
+    /// Finished discs that answer as DVD-ROM and BD-ROM, as real drives do, and one that does not.
+    @Test(arguments: [("tyg03", "DVD-R", "TYG03", 2_297_888), ("arita-dvd-plus-r-f16", "DVD+R", "RITEK-F16-01", 2_295_104),
+                      ("bd-r-verbatim-64099", "BD-R", "CMCMAG BA5", 12_219_392),
+                      ("mkm-bd-r-verbatim-ime", "BD-R", "VERBAT IMe", 12_219_392)])
+    func measuresAFinishedDVDAndBluRay(_ slug: String, _ kind: String, _ code: String, _ capacity: Int) throws {
+        let truth = try stock(slug), readable = truth.format.setupClusters * 32
+        let disc = try SimulatedDisc(truth, recorded: readable)
+        let timer = makeTimer(disc)
+        let found = try timer.inspect()
+        #expect(found.format == truth.format && found.kind == kind && found.mediaId == code)
+        #expect(found.readable == readable && found.capacity == capacity)
+        let result = try timer.measure(.init(format: found.format, readable: found.readable, capacity: found.capacity))
+        #expect(try twist(truth, result.fit, readable: readable) < 1)
+        #expect(disc.log.allSatisfy { Self.changesNothing.contains($0[0]) })
+        #expect(DiscProfile.library(kind: kind, mediaId: code).contains { $0.id == truth.id })
+    }
+
+    @Test func refusesPressedAndRewritableDiscs() throws {
+        for (slug, profile) in [("tyg03", 0x0010), ("bd-r-verbatim-64099", 0x0040), ("bd-r-verbatim-64099", 0x0043)] as [(String, UInt16)] {
+            let disc = try SimulatedDisc(stock(slug), recorded: 2_000_000)
+            disc.answersAs = profile
+            // A pressed disc has no maker's code for a recordable type.
+            disc.onExecute = { $0[0] == 0xAD ? .check(0x5, 0x24, 0) : nil }
+            #expect(throws: DiscTimingError.self, "\(slug) \(profile)") { _ = try makeTimer(disc).inspect() }
+            #expect(!disc.log.contains { $0[0] == 0xA8 })
+        }
+    }
+
+    /// The same bytes as `media_codes_come_from_the_right_fields` in the desktop app.
+    @Test func readsTheMakersCodeOfADVD() {
+        var minus = [UInt8](repeating: 0, count: 44)
+        (minus[20], minus[28]) = (3, 4)
+        minus.replaceSubrange(21..<26, with: Array("TYG03".utf8))
+        #expect(MMCCDB.parseDVDMinusCode(minus) == "TYG03")
+        #expect(MMCCDB.parseDVDMinusCode([UInt8](repeating: 0, count: 44)) == nil)
+        var plus = [UInt8](repeating: 0, count: 260)
+        plus.replaceSubrange(23..<30, with: Array("CMC MAG".utf8))
+        plus.replaceSubrange(31..<34, with: Array("M01".utf8))
+        #expect(MMCCDB.parseDVDPlusCode(plus) == "CMC MAG-M01-00")
+        #expect(MMCCDB.parseDVDPlusCode([UInt8](repeating: 0, count: 10)) == nil)
+    }
+
+    // MARK: Real drives
+
+    private struct Recording: Decodable {
+        let format: DiscProfile.Format
+        let kBps, readable, capacity: Int
+        /// [sector, milliseconds or null] for each read, grouped as the measuring code asked for them.
+        let steps: [[[Double?]]]
+    }
+
+    /// What a real drive answered for a real disc, through the measuring code that ships in the app.
+    /// A finished BD-R (CMCMAG BA5) in a BP71N, burned with the preset `cmcmagBA5`.
+    @Test func replaysARealBluRay() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appending(path: "Fixtures/bdr-timing.json")
+        let recording = try JSONDecoder().decode(Recording.self, from: Data(contentsOf: url))
+        let script = try DiscTimingScript()
+        var step = try script.begin(.init(format: recording.format, readable: recording.readable,
+                                          capacity: recording.capacity, speeds: [recording.kBps]))
+        var index = 0
+        while true {
+            switch step {
+            case .speed: step = try script.next([])
+            case .read(let lbas, _):
+                let answer = try #require(recording.steps[safe: index], "the measuring code asked for more than the drive answered")
+                try #require(answer.map { $0[0].map(UInt32.init) } == lbas.map(Optional.some), "step \(index)")
+                index += 1
+                step = try script.next(answer.map { $0[1] })
+            case .done(let result):
+                // One reading of this recording sits on the refusal limit: 0.5 without it, 1.0 with it.
+                #expect(result.rmsDeg < 1.2 && result.kBps == recording.kBps && index == recording.steps.count)
+                var burned = try stock("bd-r-verbatim-64099")
+                (burned.innerMm, burned.outerMm) = (BluRayMediaPreset.cmcmagBA5.innerRadiusMm, BluRayMediaPreset.cmcmagBA5.outerRadiusMm)
+                let off = try twist(burned, result.fit, readable: recording.readable)
+                #expect(off < 5, "\(off)° from the burned track")
+                return
+            }
+        }
     }
 
     @Test func theBurnerMeasuresTheSimulatedDrive() async throws {

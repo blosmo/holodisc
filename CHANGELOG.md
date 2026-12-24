@@ -2,6 +2,15 @@
 
 All notable changes to HoloDisc are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.3.1] - 2026-12-24
+
+- **Every disc type** — HoloDisc now measures DVDs and Blu-rays the same way it measures CDs. Burn one test disc. Let your drive measure it. Use the result for the whole pack.
+- **Measuring** — A CD measurement could look fine and still be wrong. HoloDisc now checks both edges of the disc and measures again when it is not sure. If a pack you measured with 2.3.0 prints twisted, measure it again.
+- **Pack names** — HoloDisc names a new pack after a product only if the measured track matches that product. Discs with the same maker code can have different tracks.
+- **DVD-R** — HoloDisc now tells your drive which write settings to use. The start of our last test DVD could not be read. This should fix that. We haven’t burned a DVD with it yet.
+- **Mac** — HoloDisc now finds your drive again when it disconnects for a moment.
+- We tested this on one drive, with one brand each of CD, DVD and Blu-ray. Your results can differ. Look at one finished disc before you burn the whole pack.
+
 ## [2.3.0] - 2026-12-23
 
 - **Set up your discs** — Put in a CD and HoloDisc shows one button for the next step. A blank CD becomes a test disc. A finished CD gets measured. HoloDisc saves the result as a pack and uses it for every burn from that pack, including the print queue and exported ISO files.

@@ -69,6 +69,29 @@ struct PrintQueueTests {
         #expect(queue.seconds == nil)
     }
 
+    /// A drive that drops off the bus and comes back is selected again, but Auto must not go on by itself.
+    @Test func autoStaysOffForADriveThatCameBack() throws {
+        let first = try job()
+        var queue = PrintQueue()
+        queue.append(first)
+        queue.setAutomatic(true)
+        queue.observe(drive, probe: blank)
+        #expect(queue.seconds != nil)
+        var back = drive
+        back.id = 77
+        var choice = DriveSelection()
+        let next = choice.update(drive, found: [back], known: [drive], format: .bdr25)
+        #expect(next.drive == back && next.dropped)
+        if next.dropped { queue.setAutomatic(false) }
+        queue.observe(back, probe: blank)
+        #expect(!queue.automatic && queue.seconds == nil)
+        // Even with Auto on, a job stays with the drive it was made for.
+        queue.setAutomatic(true)
+        queue.observe(back, probe: blank)
+        #expect(queue.seconds == nil && !first.matches(back))
+        #expect(queue.reserve(first.id, drive: back, probe: blank, auto: true) == nil)
+    }
+
     @Test func autoRechecksTheCapturedProfileAndIgnoresUnrelatedChanges() throws {
         let project = try job().original
         let key = try #require(DriveCalibrationKey(probe: blank, isVirtual: false, speed: .x2))

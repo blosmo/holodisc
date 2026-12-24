@@ -476,25 +476,60 @@ struct DiscFormatSafetyTests {
         }
     }
 
+    private func writer(_ id: UInt64, _ product: String) -> OpticalDrive {
+        var drive = OpticalDrive.virtualDryRun
+        (drive.isVirtual, drive.id, drive.product) = (false, id, product)
+        return drive
+    }
+
     @Test func unpluggingOrReplacingADriveNeverSelectsAnotherWriter() {
-        var a = OpticalDrive.virtualDryRun
-        a.isVirtual = false
-        a.id = 41
-        a.product = "Writer A"
-        var b = a
-        b.id = 42
-        b.product = "Writer B"
-        let initial = OpticalDrive.selection(in: [a, b], previous: nil, format: .bdr25)
-        #expect(initial == a)
-        let disconnected = OpticalDrive.selection(in: [b], previous: initial, format: .bdr25)
-        #expect(disconnected == .virtualDryRun)
-        #expect(OpticalDrive.selection(in: [a, b], previous: disconnected, format: .bdr25) == .virtualDryRun)
-        #expect(OpticalDrive.selection(in: [a, b], previous: disconnected, format: .dvdr47) == .virtualDVDDryRun)
-        #expect(OpticalDrive.selection(in: [a, b], previous: disconnected, format: .cdr700) == .virtualCDDryRun)
+        var a = writer(41, "Writer A")
+        var b = writer(42, "Writer B")
+        var choice = DriveSelection()
+        let initial = choice.update(nil, found: [a, b], known: [], format: .bdr25)
+        #expect(initial.drive == a && !initial.dropped)
+        let disconnected = choice.update(a, found: [b], known: [a, b], format: .bdr25)
+        #expect(disconnected.drive == .virtualDryRun && disconnected.dropped)
+        #expect(choice.update(.virtualDryRun, found: [b], known: [b], format: .dvdr47).drive == .virtualDVDDryRun)
+        #expect(choice.update(.virtualDryRun, found: [b], known: [b], format: .cdr700).drive == .virtualCDDryRun)
+        // Another model under the old ID is another drive.
         b.id = a.id
-        #expect(OpticalDrive.selection(in: [b], previous: a, format: .bdr25) == .virtualDryRun)
+        #expect(DriveSelection().updated(a, found: [b], known: [a]).drive == .virtualDryRun)
+        let before = a
         a.bsdName = "disk6"
-        #expect(OpticalDrive.selection(in: [a], previous: initial, format: .bdr25) == a)
+        #expect(DriveSelection().updated(before, found: [a], known: [before]).drive == a)
+    }
+
+    @Test func theSameDriveIsSelectedAgainAfterADrop() {
+        let a = writer(41, "Writer A"), back = writer(77, "Writer A"), other = writer(42, "Writer B")
+        // The app looks every 3 s, so it can see the gap or only the new ID.
+        var choice = DriveSelection()
+        #expect(choice.update(a, found: [other], known: [a, other], format: .bdr25).drive == .virtualDryRun)
+        let seen = choice.update(.virtualDryRun, found: [other, back], known: [other], format: .bdr25)
+        #expect(seen.drive == back && !seen.dropped)
+        let quick = DriveSelection().updated(a, found: [back], known: [a])
+        #expect(quick.drive == back && quick.dropped)
+        // It works again after the next drop.
+        let again = choice.update(back, found: [other, writer(78, "Writer A")], known: [other, back], format: .bdr25)
+        #expect(again.drive.id == 78 && again.dropped)
+    }
+
+    @Test func twoEqualDrivesNeverStandInForEachOther() {
+        let a = writer(41, "Writer A"), twin = writer(42, "Writer A"), back = writer(77, "Writer A")
+        var choice = DriveSelection()
+        // The twin was there all the time: a write must not move to it.
+        #expect(choice.update(a, found: [twin], known: [a, twin], format: .bdr25).drive == .virtualDryRun)
+        #expect(choice.update(.virtualDryRun, found: [twin, back], known: [twin], format: .bdr25).drive == .virtualDryRun)
+        #expect(DriveSelection().updated(a, found: [back, writer(78, "Writer A")], known: [a]).drive == .virtualDryRun)
+    }
+
+    @Test func aChosenDryRunStaysADryRunWhenADriveComesBack() {
+        let a = writer(41, "Writer A"), back = writer(77, "Writer A")
+        #expect(DriveSelection().updated(.virtualDryRun, found: [back], known: []).drive == .virtualDryRun)
+        var choice = DriveSelection()
+        _ = choice.update(a, found: [], known: [a], format: .bdr25)
+        choice.settle()
+        #expect(choice.update(.virtualDryRun, found: [back], known: [], format: .bdr25).drive == .virtualDryRun)
     }
 
     @Test func eachVirtualDriveWritesOnlyItsOwnProjectFormat() throws {
@@ -549,5 +584,13 @@ struct DiscFormatSafetyTests {
             let probedRate = stock == .cmcmagBA5 ? 8_992_000 : fallback
             #expect(abs(map.estimatedBurnSeconds(speed: .max, probe: bdr) - bytes / probedRate) < 1e-6)
         }
+    }
+}
+
+private extension DriveSelection {
+    /// One look with a fresh memory.
+    func updated(_ previous: OpticalDrive, found: [OpticalDrive], known: [OpticalDrive]) -> (drive: OpticalDrive, dropped: Bool) {
+        var copy = self
+        return copy.update(previous, found: found, known: known, format: .bdr25)
     }
 }

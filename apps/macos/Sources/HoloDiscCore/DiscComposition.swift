@@ -1500,12 +1500,9 @@ public struct DiscProject: Sendable, Hashable {
     /// Resolved cluster count, applying Smart Outer-Ring Trim when enabled on
     /// `.full` discs while preserving exact 1:1 physical coordinates.
     public func discClusters(activeOuterRadiusMm: Double?, cdCalibration: CD.Calibration = CD.nominalCalibration,
-                             dvdSpiral: FittedSpiral? = nil) -> Int {
-        let limit = switch discFormat {
-        case .cdr700: cdCalibration.maximumClusters
-        case .dvdr47: dvdSpiral?.maximumClusters ?? DVD.clustersPerLayer
-        case .bdr25: BD.clustersPerLayer
-        }
+                             trackSpiral: FittedSpiral? = nil, atMost: Int = .max) -> Int {
+        let limit = min(atMost, discFormat == .cdr700 ? cdCalibration.maximumClusters
+                        : trackSpiral?.maximumClusters ?? discFormat.clustersPerLayer)
         guard trimUnusedOuterMargin, discSpan == .full, let active = activeOuterRadiusMm else {
             return discFormat == .cdr700 ? cdDiscClusters(calibration: cdCalibration) : min(limit, discClusters)
         }
@@ -1514,8 +1511,8 @@ public struct DiscProject: Sendable, Hashable {
         let clustersToOuter: Int
         switch discFormat {
         case .cdr700: clustersToOuter = cdCalibration.clusters(toRadius: clamped)
-        case .dvdr47: clustersToOuter = dvdSpiral?.clusters(toRadius: clamped) ?? DVD.geometry.clustersToRadius(clamped)
-        case .bdr25: clustersToOuter = BD.geometry.clustersToRadius(clamped)
+        case .dvdr47: clustersToOuter = trackSpiral?.clusters(toRadius: clamped) ?? DVD.geometry.clustersToRadius(clamped)
+        case .bdr25: clustersToOuter = trackSpiral?.clusters(toRadius: clamped) ?? BD.geometry.clustersToRadius(clamped)
         }
         let trimmed = clustersToOuter + mediaTail
         return min(limit, max(minimumClusters, trimmed))
@@ -1524,11 +1521,12 @@ public struct DiscProject: Sendable, Hashable {
     public func radialMap(metadataClusters overrideMeta: Int? = nil,
                           activeOuterRadiusMm: Double? = nil,
                           cdCalibration: CD.Calibration = CD.nominalCalibration,
-                          dvdSpiral: FittedSpiral? = nil, exactRadii: Bool = false) -> DiscRadialMap {
-        let inner = discFormat == .cdr700 ? cdCalibration.startRadiusMm : dvdSpiral?.fit.inner ?? BD.innerRadiusMm
+                          trackSpiral: FittedSpiral? = nil, exactRadii: Bool = false,
+                          atMost: Int = .max) -> DiscRadialMap {
+        let inner = discFormat == .cdr700 ? cdCalibration.startRadiusMm : trackSpiral?.fit.inner ?? BD.innerRadiusMm
         let maxClusters = discFormat.clustersPerLayer
         let total = discClusters(activeOuterRadiusMm: activeOuterRadiusMm, cdCalibration: cdCalibration,
-                                 dvdSpiral: dvdSpiral)
+                                 trackSpiral: trackSpiral, atMost: atMost)
         let isTrimmed = trimUnusedOuterMargin && discSpan == .full && activeOuterRadiusMm != nil && total < maxClusters
         let calibrationSpoke = discFormat == .cdr700 && layers.contains {
             $0.isVisible && $0.name == Self.cdRWCalibrationSpokeTitle
@@ -1552,8 +1550,8 @@ public struct DiscProject: Sendable, Hashable {
         func r(_ c: Int) -> Double {
             switch discFormat {
             case .cdr700: cdCalibration.radius(afterClusters: c)
-            case .dvdr47: dvdSpiral?.radius(afterClusters: c) ?? DVD.geometry.radiusAfterClusters(c)
-            case .bdr25: BD.geometry.radiusAfterClusters(c)
+            case .dvdr47: trackSpiral?.radius(afterClusters: c) ?? DVD.geometry.radiusAfterClusters(c)
+            case .bdr25: trackSpiral?.radius(afterClusters: c) ?? BD.geometry.radiusAfterClusters(c)
             }
         }
         return DiscRadialMap(

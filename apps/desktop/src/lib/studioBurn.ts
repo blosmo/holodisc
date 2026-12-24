@@ -146,6 +146,8 @@ export async function buildNativeStreamSpec(image: StudioImage): Promise<Hologra
     ? composeStudioField(doc, { radialBins: 680, angularBins: 4096 }) : image.field;
   const directPhysicalTrim = doc.smartTrimOuterBlank && doc.span === "full";
   const directRadius = usesDirectCdRadius(doc) || usesProfileRadius(doc) || (doc.format === "dvdr" && !!directPhysicalTrim);
+  // The Blu-ray writer has no true-size switch. It gets the picture's own edges instead.
+  const trueSize = directPhysicalTrim || usesProfileRadius(doc);
   const coverage = plan.coveredRadiusMm;
   const profile = doc.discProfile?.format === doc.format ? doc.discProfile : undefined;
   // Only the metadata cluster is materialized here. Rust streams the remaining clusters.
@@ -187,8 +189,8 @@ export async function buildNativeStreamSpec(image: StudioImage): Promise<Hologra
     rMinMm: fieldGeometry.rMinMm,
     rMaxMm: fieldGeometry.rMaxMm,
     // Direct physical radius mapping when Smart Trim truncates trailing blank rings so artwork stays true-to-scale.
-    rCov0Mm: directPhysicalTrim ? fieldGeometry.rMinMm : coverage[0],
-    rCov1Mm: directPhysicalTrim ? fieldGeometry.rMaxMm : coverage[1],
+    rCov0Mm: trueSize ? fieldGeometry.rMinMm : coverage[0],
+    rCov1Mm: trueSize ? fieldGeometry.rMaxMm : coverage[1],
     usesDirectPhysicalRadius: directRadius,
     carrierBytes: doc.format !== "dvdr" && field.cell ? [...field.cell.carrier.bytes] : [0xaa],
     fillerBytes: doc.format !== "dvdr" && field.cell ? [...field.cell.filler.bytes] : [0x00],

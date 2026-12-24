@@ -331,7 +331,8 @@ export function BurnSheetModal({
     },
     effectiveSpeed === "max" ? "Choose a fixed write speed." : "Select your burner and load a matching blank BD-R.",
   );
-  const profile = calibration.active ?? undefined;
+  // A measured pack replaces the older drive calibration.
+  const profile = discProfile && !calibrating ? undefined : calibration.active ?? undefined;
   const effectiveImage = useMemo(() => {
     if (!printImage || !profile) return printImage;
     try {
@@ -592,7 +593,7 @@ export function BurnSheetModal({
                     <IconCheckCircle size={14} />Ready · Blank {probe?.profileName}
                   </span>
                 )}
-                {allowCalibration && !calibrating && (
+                {allowCalibration && !calibrating && !discProfile && (
                   <button type="button" className="disclosure-btn" aria-label="Drive calibration" onClick={onCalibrate}>
                     Calibrate…{profile && ` · ${profile.spiralShearTrimDeg}°`}
                   </button>
@@ -605,7 +606,7 @@ export function BurnSheetModal({
             </div>
 
             <div className="burn-checks">
-            {format !== "bdr" && !sessionActive && onSetupDiscs &&
+            {!calibrating && !sessionActive && onSetupDiscs &&
               <DiscProfilePicker format={format} active={discProfile} onSetup={onSetupDiscs} />}
             {!isTauri ? (
               <div className="notice">
@@ -700,7 +701,7 @@ export function BurnSheetModal({
             )}
 
             {/* BD-R Media ID Stock Mismatch Banner (matches macOS BurnSheetView) */}
-            {!isVirtual && !profile &&
+            {!isVirtual && !profile && !discProfile &&
               format === "bdr" &&
               probe?.ready && probe.bdPolarity !== "lth" &&
               (() => {
@@ -923,7 +924,7 @@ export function BurnSheetModal({
 
             <div className="burn-tools" ref={toolPanel}>
               <div className="burn-tools-row">
-                {onSpiralShearChange && (
+                {onSpiralShearChange && !(discProfile && format === "bdr") && (
                   <button type="button" className="disclosure-btn" aria-expanded={tool === "spokes"}
                     onClick={() => setTool(tool === "spokes" ? null : "spokes")}>
                     {tool === "spokes" ? <IconChevronDown size={16} /> : <IconChevronRight size={16} />}
@@ -936,7 +937,7 @@ export function BurnSheetModal({
                   Advanced
                 </button>
               </div>
-              {tool === "spokes" && onSpiralShearChange && (
+              {tool === "spokes" && onSpiralShearChange && !(discProfile && format === "bdr") && (
                 <div className="burn-advanced-box">
                   <div className="burn-cal-block">
                     <div className="field-header">
@@ -1059,7 +1060,7 @@ export function BurnSheetModal({
                     </label>
                   )}
 
-                  {onMediaPresetChange && <MediaStock key={mediaPreset} value={mediaPreset}
+                  {onMediaPresetChange && !(discProfile && format === "bdr") && <MediaStock key={mediaPreset} value={mediaPreset}
                     disabled={!!profile} onChange={onMediaPresetChange} />}
 
                   {(probe || hostPlatform) && (

@@ -122,5 +122,67 @@
    "33000": "6b44f256ff9df4be413db212a400f0a68dd740c449a20242b13a25105630364d",
    "59000": "2c36ab40834c68449f587ec8639f7ae0dffc0380662c6727a7e30d617cd4af97"
   }
+ },
+ {
+  "profile": {
+   "version": 1,
+   "id": "library:mkm-bd-r-verbatim-ime",
+   "name": "MKM BD-R Verbatim IMe",
+   "format": "bdr",
+   "kind": "BD-R",
+   "mediaId": "VERBAT-IMe-000",
+   "source": "library",
+   "sectors": 12219392,
+   "innerMm": 23.96248943487369,
+   "outerMm": 57.93219330967629,
+   "pitch": [
+    0.000004225427908476393,
+    -0.000011183050639163096,
+    0.000008576857253178661
+   ],
+   "twistDeg": 1.25,
+   "plainRing": false,
+   "ringsSeen": false
+  },
+  "clusters": 370000,
+  "positions": [
+   {
+    "sector": 0,
+    "radiusMm": 23.96248943487369,
+    "thetaRad": 0
+   },
+   {
+    "sector": 1,
+    "radiusMm": 23.962494185321066,
+    "thetaRad": -0.09347804831981563
+   },
+   {
+    "sector": 999.5,
+    "radiusMm": 23.967237049469656,
+    "thetaRad": -93.42230559292345
+   },
+   {
+    "sector": 50000,
+    "radiusMm": 24.198846777619753,
+    "thetaRad": -4650.977273471746
+   },
+   {
+    "sector": 123456,
+    "radiusMm": 24.54195587689195,
+    "thetaRad": -11402.587142642271
+   },
+   {
+    "sector": 6000000,
+    "radiusMm": 44.0476523574589,
+    "thetaRad": -395230.3753271904
+   },
+   {
+    "sector": 11839999,
+    "radiusMm": 57.181851261944544,
+    "thetaRad": -653681.4938568914
+   }
+  ],
+  "field": "wedges",
+  "hashes": {}
  }
 ]

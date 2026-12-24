@@ -31,9 +31,9 @@ struct FlatPictureTests {
     }
 
     private func profile(_ format: DiscProfile.Format) -> DiscProfile {
-        let cd = format == .cd
-        return DiscProfile(id: UUID().uuidString, name: "Pack", format: format, kind: cd ? "CD-R" : "DVD-R", mediaId: "",
-                           source: .measured, sectors: cd ? 355_000 : 2_290_000, innerMm: cd ? 25.0 : 24.0,
+        return DiscProfile(id: UUID().uuidString, name: "Pack", format: format, kind: format.kinds[0], mediaId: "",
+                           source: .measured, sectors: [.cd: 355_000, .dvd: 2_290_000, .bd: BD.sectorsPerLayer][format]!,
+                           innerMm: format == .cd ? 25.0 : 24.0,
                            outerMm: 58.1, pitch: [0, 0, 0], plainRing: false, ringsSeen: true)
     }
 
@@ -153,11 +153,11 @@ struct FlatPictureTests {
         #expect(tiles.map(\.hasContent) == [true, false])
     }
 
-    @Test("The physical radius needs a saved pack and full coverage", arguments: [DiscProfile.Format.cd, .dvd])
+    @Test("The physical radius needs a saved pack and full coverage", arguments: DiscProfile.Format.allCases)
     func trueSize(_ format: DiscProfile.Format) throws {
         let pack = profile(format)
         for span in [DiscSpan.full, .halfDisc, .quickRing] {
-            var project = project([.flatPicture(name: "", bitmap: bitmap(8, 8) { _, _ in (255, 255) })], format == .cd ? .cdR700 : .dvdR47)
+            var project = project([.flatPicture(name: "", bitmap: bitmap(8, 8) { _, _ in (255, 255) })], format.blankPreset)
             project.discSpan = span
             let field = AnimationComposer.compose(project, options: .interactive)
             let plain = try HybridISOWriter(project: project, field: field)

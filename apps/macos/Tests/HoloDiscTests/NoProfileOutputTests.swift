@@ -13,7 +13,7 @@ struct NoProfileOutputTests {
     func keepTheirBytes() throws {
         let path = try #require(ProcessInfo.processInfo.environment["HOLODISC_IMAGE_HASHES"])
         var hashes: [String: String] = [:]
-        for preset in [BluRayMediaPreset.cdR700, .dvdR47, .cmcmagBA5] {
+        for preset in BluRayMediaPreset.allCases {
             for (trim, shear) in [(false, 0.0), (true, 7.0)] {
                 var project = DiscProject.starter()
                 project.mediaPreset = preset
@@ -25,13 +25,15 @@ struct NoProfileOutputTests {
                                                  createdAt: Date(timeIntervalSince1970: 1_796_000_000))
                 var hash = SHA256()
                 let stream = writer.makeClusterStream()
-                // Metadata and the first artwork, then the size of the whole image.
+                // Metadata and the first artwork, then three clusters from the rest of the image.
                 for _ in 0..<256 {
                     guard let cluster = try stream.next() else { break }
                     hash.update(data: cluster.bytes)
                 }
                 let last = writer.plan.totalClusters - 1
-                hash.update(data: try ClusterStream.scalarReferenceCluster(writer: writer, clusterIndex: last))
+                for index in [last / 3, last / 2, last] {
+                    hash.update(data: try ClusterStream.scalarReferenceCluster(writer: writer, clusterIndex: index))
+                }
                 hashes["\(preset.rawValue) \(trim) \(shear) \(writer.plan.totalClusters)"] =
                     hash.finalize().map { String(format: "%02x", $0) }.joined()
             }

@@ -273,17 +273,20 @@ var HoloDiscTiming = (() => {
       __publicField(this, "code", code);
     }
   };
-  var READ_LAG = { cdr700: 211 / 98, dvdr: 16 };
-  var READ_BLOCK = { cdr700: 1, dvdr: 16 };
+  var READ_LAG = { cdr700: 211 / 98, dvdr: 16, bdr: 32 };
+  var READ_BLOCK = { cdr700: 1, dvdr: 16, bdr: 32 };
   var MEDIA = {
     cdr700: { sectorMm: 16, inner: [25.05, 0.5], pitch: [152e-5, 6e-5], shape: 0.3, preferred: 2822 },
-    dvdr: { sectorMm: 38688 * 1333e-7, inner: [24, 0.2], pitch: [74e-5, 8e-6], shape: 8, preferred: 8310 }
+    dvdr: { sectorMm: 38688 * 1333e-7, inner: [24, 0.2], pitch: [74e-5, 8e-6], shape: 8, preferred: 5540 },
+    bdr: { sectorMm: SECTOR_TRACK_LENGTH_MM, inner: [23.98, 0.1], pitch: [32e-5, 15e-7], shape: 8, preferred: 17984 }
   };
   var PAIRS = 12;
   var POSITIONS = 28;
   var SAFE_TURNS = 0.07;
   var PHASE_FLOOR = 0.4 / 360;
-  var median = (values) => values.slice().sort((a, b) => a - b)[values.length >> 1];
+  var MAX_REJECTED = 3;
+  var wrap = (turns) => turns - Math.round(turns);
+  var median = (values) => values.toSorted((a, b) => a - b)[values.length >> 1];
   function rotationPeriod(gaps) {
     if (gaps.length < 8) return null;
     const score = (period2) => {
@@ -338,7 +341,6 @@ var HoloDiscTiming = (() => {
       y += Math.sin(2 * Math.PI * s);
     }
     const start = Math.atan2(y, x) / (2 * Math.PI);
-    const wrap = (v) => v - Math.round(v);
     const off = samples.map((s) => wrap(s - start));
     const centre = median(off);
     const spread = Math.max(1.48 * median(off.map((v) => Math.abs(v - centre))), 5e-4);
@@ -352,6 +354,7 @@ var HoloDiscTiming = (() => {
       period: median(periods)
     };
   }
+  var identity = (size) => Array.from({ length: size }, (_row, i) => Array.from({ length: size }, (_column, j) => i === j ? 1 : 0));
   function solve(matrix, rhs) {
     const n = matrix.length;
     const a = matrix.map((row, i) => [...row, ...rhs[i]]);
@@ -367,7 +370,7 @@ var HoloDiscTiming = (() => {
     }
     return a.map((row, i) => row.slice(n).map((v) => v / row[i]));
   }
-  var SpiralSolver = class {
+  var SpiralSolver = class _SpiralSolver {
     constructor(format, reference, capacity) {
       __publicField(this, "format", format);
       __publicField(this, "reference", reference);
@@ -377,6 +380,8 @@ var HoloDiscTiming = (() => {
       __publicField(this, "values");
       __publicField(this, "covariance", []);
       __publicField(this, "points", []);
+      /** Steady readings that do not fit the curve. */
+      __publicField(this, "rejected", []);
       const m = MEDIA[format];
       this.prior = [m.inner[0], m.pitch[0], 0, 0, 0];
       this.priorSigma = [m.inner[1], m.pitch[1], m.shape, m.shape, m.shape / 2];
@@ -407,7 +412,7 @@ var HoloDiscTiming = (() => {
     fit() {
       const size = this.values.length;
       for (let pass = 0; pass < 6; pass++) {
-        const normal = this.values.map((_, i) => this.values.map((_2, j) => i === j ? 1 : 0));
+        const normal = identity(size);
         const right = this.values.map((v, i) => [(this.prior[i] - v) / this.priorSigma[i]]);
         for (const point of this.points) {
           const g = this.gradient(point.at).map((v, i) => v * this.priorSigma[i] / point.sigma);
@@ -417,8 +422,8 @@ var HoloDiscTiming = (() => {
             for (let j = 0; j < size; j++) normal[i][j] += g[i] * g[j];
           }
         }
-        const identity = this.values.map((_, i) => this.values.map((_2, j) => i === j ? 1 : 0));
-        const solved = solve(normal, right.map((row, i) => [...row, ...identity[i]]));
+        const unit = identity(size);
+        const solved = solve(normal, right.map((row, i) => [...row, ...unit[i]]));
         this.covariance = solved.map((row) => row.slice(1));
         this.values = this.values.map((v, i) => v + solved[i][0] * this.priorSigma[i]);
       }
@@ -431,14 +436,54 @@ var HoloDiscTiming = (() => {
     }
     /** Adds a measured phase. False means the whole-turn count or the reading is not trustworthy. */
     add(at, phase, sigma) {
+      const fits = this.accept(at, phase, sigma);
+      let improved = !fits;
+      while (improved) improved = this.repair();
+      return fits;
+    }
+    accept(at, phase, sigma) {
       const total = Math.hypot(sigma, PHASE_FLOOR);
       const predicted = this.turnsAt(at);
       const turns = predicted + (phase - predicted) - Math.round(phase - predicted);
       const allowed = 4.5 * Math.hypot(this.uncertainty(at), total);
-      if (allowed > 0.45 || Math.abs(turns - predicted) > allowed) return false;
+      if (allowed > 0.45 || Math.abs(turns - predicted) > allowed) {
+        this.rejected.push({ at, turns: phase, sigma });
+        return false;
+      }
       this.points.push({ at, turns, sigma: total });
       this.fit();
       return true;
+    }
+    /**
+     * A drive can answer steadily but late at one position. If the curve took that reading, it
+     * bends and refuses the good ones that follow. So look for the one accepted reading whose
+     * removal lets at least two refused readings back in.
+     */
+    repair() {
+      if (this.rejected.length < 2) return false;
+      let best;
+      for (const suspect of this.points) {
+        const trial = new _SpiralSolver(this.format, this.reference, this.capacity);
+        trial.values = this.values.slice();
+        trial.points = this.points.filter((point) => point !== suspect);
+        trial.fit();
+        for (const reading of this.rejected.toSorted((a, b) => trial.uncertainty(a.at) - trial.uncertainty(b.at))) {
+          trial.accept(reading.at, reading.turns, reading.sigma);
+        }
+        if (trial.points.length <= this.points.length || trial.misfits()) continue;
+        trial.rejected.push(suspect);
+        if (!best || trial.points.length > best.points.length || trial.points.length === best.points.length && trial.rmsDeg() < best.rmsDeg()) best = trial;
+      }
+      if (!best) return false;
+      this.points = best.points;
+      this.rejected = best.rejected;
+      this.values = best.values;
+      this.covariance = best.covariance;
+      return true;
+    }
+    /** Accepted readings that the finished curve no longer explains. */
+    misfits() {
+      return this.points.filter((p) => Math.abs(p.turns - this.turnsAt(p.at)) > 4.5 * p.sigma).length;
     }
     rmsDeg() {
       return 360 * Math.sqrt(this.points.reduce((sum, p) => sum + (p.turns - this.turnsAt(p.at)) ** 2, 0) / this.points.length);
@@ -502,88 +547,107 @@ var HoloDiscTiming = (() => {
     }
     return gaps;
   }
-  function* measureSpiral(options) {
-    const { format, readable, capacity } = options;
-    const { preferred } = MEDIA[format];
-    const lag = READ_LAG[format], block = READ_BLOCK[format];
-    const align = (lba) => Math.round(lba / block) * block;
-    const first = align(readable * 0.01), last = align(readable * 0.985);
-    if (!(readable > 2e4 && capacity >= readable)) throw new TimingError("unreadable", "This disc has too little data to measure.");
-    const reference = align(readable * 0.5);
-    const speeds = [...new Set(options.speeds)].filter((s) => s > 0).sort((a, b) => Math.abs(Math.log(a / preferred)) - Math.abs(Math.log(b / preferred)));
-    let period = 0, kBps = 0, sawCache = false;
-    for (const speed of speeds.slice(0, 5)) {
-      yield { type: "speed", kBps: speed, progress: 0.01 };
+  var unsteady = () => new TimingError("unsteady", "The drive's timing changed too much during the measurement.");
+  function* rotationAt(centre, align) {
+    const lbas = [centre];
+    for (let i = 0; i < 24; i++) lbas.push(align(centre + (i % 2 ? -1 : 1) * (400 + i * 2909 % 8e3)), centre);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const gaps = gapsOf(yield { type: "read", lbas, progress: 0.04 });
+      if (gaps.length && median(gaps) < 5) return "cached";
+      const rotation = rotationPeriod(gaps);
+      if (rotation && rotation.jitterTurns <= 0.06) return rotation;
+    }
+    return null;
+  }
+  function* steadySpeed(options, { reference, first, last, align }) {
+    const { preferred } = MEDIA[options.format];
+    const distance = (speed) => Math.abs(Math.log(speed / preferred));
+    const speeds = [...new Set(options.speeds)].filter((s) => s > 0).toSorted((a, b) => distance(a) - distance(b));
+    let sawCache = false;
+    for (const kBps of speeds.slice(0, 5)) {
+      yield { type: "speed", kBps, progress: 0.01 };
       yield { type: "read", lbas: alternate(reference, last, 6), progress: 0.02 };
       const found = [];
-      for (const centre of [first, reference, last].map((n, i) => align(n + (1 - i) * 9e3))) {
-        const lbas = [centre];
-        for (let i = 0; i < 24; i++) lbas.push(align(centre + (i % 2 ? -1 : 1) * (400 + i * 2909 % 8e3)), centre);
-        let rotation = null;
-        for (let attempt = 0; attempt < 3 && !rotation; attempt++) {
-          const gaps = gapsOf(yield { type: "read", lbas, progress: 0.04 });
-          if (gaps.length && median(gaps) < 5) {
-            sawCache = true;
-            break;
-          }
-          rotation = rotationPeriod(gaps);
-          if (rotation && rotation.jitterTurns > 0.06) rotation = null;
-        }
-        if (!rotation) break;
+      for (const centre of [first + 9e3, reference, last - 9e3]) {
+        const rotation = yield* rotationAt(align(centre), align);
+        if (rotation === "cached") sawCache = true;
+        if (!rotation || rotation === "cached") break;
         found.push(rotation.period);
       }
-      if (found.length === 3 && Math.max(...found) / Math.min(...found) < 1.02) {
-        period = found[1];
-        kBps = speed;
-        break;
-      }
+      if (found.length === 3 && Math.max(...found) / Math.min(...found) < 1.02) return { period: found[1], kBps };
     }
-    if (!kBps) {
-      throw sawCache ? new TimingError("cached", "This drive answers from its memory, so it cannot time the disc.") : new TimingError("speed", "This drive did not hold a steady speed.");
-    }
-    const solver = new SpiralSolver(format, reference + lag, capacity);
-    const candidates = [];
+    throw sawCache ? new TimingError("cached", "This drive answers from its memory, so it cannot time the disc.") : new TimingError("speed", "This drive did not hold a steady speed.");
+  }
+  function positions(readable, { reference, first, last, align }) {
+    const reach = [];
     for (let step = 6; step < readable; step = Math.ceil(step * 1.12)) {
-      for (const lba of [align(reference + step), align(reference - step)]) if (lba >= first && lba <= last) candidates.push(lba);
+      for (const lba of [align(reference + step), align(reference - step)]) if (lba >= first && lba <= last) reach.push(lba);
     }
-    candidates.push(first, last);
-    const spread = Array.from({ length: POSITIONS }, (_, i) => {
+    reach.push(first, last);
+    const ends = [6e-3, 0.012].flatMap((n) => [align(last - readable * n), align(first + readable * n)]);
+    const fill = Array.from({ length: POSITIONS }, (_, i) => {
       const r = 25 + 33 * i / (POSITIONS - 1);
       const share = (r * r - 625) / (58 * 58 - 625);
       return align(first + (last - first) * share);
     });
-    let misses = 0, limit = SAFE_TURNS;
+    return { reach, ends, fill };
+  }
+  function* followSpiral(options, layout, period) {
+    const { format, readable, capacity } = options;
+    const { reference, first, last } = layout;
+    const lag = READ_LAG[format];
+    const solver = new SpiralSolver(format, reference + lag, capacity);
+    const { reach, ends, fill } = positions(readable, layout);
+    const endsKnown = () => Math.max(solver.uncertainty(first + lag), solver.uncertainty(last + lag)) <= 0.01;
+    const gap = (n) => Math.min(...solver.points.map((p) => Math.abs(p.at - lag - n)));
     const tried = /* @__PURE__ */ new Set();
-    for (let count = 0; count < 90; count++) {
-      const open = candidates.filter((lba2) => !tried.has(lba2)).map((lba2) => ({ lba: lba2, sigma: solver.uncertainty(lba2 + lag) }));
-      const ends = Math.max(solver.uncertainty(first + lag), solver.uncertainty(last + lag));
-      let lba;
-      if (ends > 0.01) {
-        lba = open.filter((c) => c.sigma < limit).sort((a, b) => b.sigma - a.sigma)[0]?.lba;
-        if (lba === void 0) throw new TimingError("unsteady", "The drive's timing changed too much during the measurement.");
-      } else {
-        const gap = (n) => Math.min(...solver.points.map((p) => Math.abs(p.at - lag - n)));
-        lba = spread.filter((n) => !tried.has(n) && gap(n) > readable * 8e-3).sort((a, b) => gap(b) - gap(a))[0];
-        if (lba === void 0) break;
+    const open = (n) => !tried.has(n);
+    const next2 = (limit) => {
+      if (endsKnown()) {
+        return ends.find(open) ?? fill.filter((n) => open(n) && gap(n) > readable * 8e-3).toSorted((a, b) => gap(b) - gap(a))[0];
       }
+      const [furthest] = reach.filter(open).map((lba) => ({ lba, sigma: solver.uncertainty(lba + lag) })).filter((c) => c.sigma < limit).toSorted((a, b) => b.sigma - a.sigma);
+      if (!furthest) throw unsteady();
+      return furthest.lba;
+    };
+    let turn = period, unread = 0, misses = 0;
+    for (let count = 0; count < 90; count++) {
+      const lba = next2(Math.max(0.03, SAFE_TURNS * 0.8 ** misses));
+      if (lba === void 0) break;
       tried.add(lba);
       const times = yield {
         type: "read",
         lbas: alternate(reference, lba),
-        progress: Math.min(0.97, 0.06 + 0.9 * solver.points.length / (POSITIONS + 8))
+        progress: Math.min(0.97, 0.06 + 0.9 * solver.points.length / (POSITIONS + 12))
       };
-      const phase = alternatingPhase(times, period);
-      if (phase && Math.abs(phase.period / period - 1) < 0.03) period = phase.period;
-      if (!phase || phase.sigma > 0.02 || !solver.add(lba + lag, phase.turns, phase.sigma)) {
-        if (++misses > 10) throw new TimingError("unsteady", "The drive's timing changed too much during the measurement.");
-        limit = Math.max(0.03, limit * 0.8);
-      }
+      const phase = alternatingPhase(times, turn);
+      if (phase && Math.abs(phase.period / turn - 1) < 0.03) turn = phase.period;
+      if (!phase || phase.sigma > 0.02) unread++;
+      else solver.add(lba + lag, phase.turns, phase.sigma);
+      misses = unread + solver.rejected.length;
+      if (misses > 10) throw unsteady();
     }
-    const rmsDeg = solver.rmsDeg();
-    if (solver.points.length < 14 || rmsDeg > 2.5) {
+    if (!endsKnown() || solver.rejected.length > MAX_REJECTED) throw unsteady();
+    if (solver.points.length < 14 || solver.rmsDeg() > 2.5) {
       throw new TimingError("mismatch", "The measured track does not match a disc spiral.");
     }
-    return { fit: solver.spiral(), rmsDeg, positions: solver.points.length, kBps };
+    return solver;
+  }
+  function* measureSpiral(options) {
+    const { format, readable, capacity } = options;
+    if (!(readable > 2e4 && capacity >= readable)) throw new TimingError("unreadable", "This disc has too little data to measure.");
+    const block = READ_BLOCK[format];
+    const align = (lba) => Math.round(lba / block) * block;
+    const layout = { reference: align(readable * 0.5), first: align(readable * 0.01), last: align(readable * 0.985), align };
+    const { period, kBps } = yield* steadySpeed(options, layout);
+    let solver;
+    try {
+      solver = yield* followSpiral(options, layout, period);
+    } catch (error) {
+      if (!(error instanceof TimingError)) throw error;
+      solver = yield* followSpiral(options, layout, period);
+    }
+    return { fit: solver.spiral(), rmsDeg: solver.rmsDeg(), positions: solver.points.length, kBps };
   }
 
   // src/bd/discTimingHost.ts

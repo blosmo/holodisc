@@ -1,9 +1,6 @@
 import Foundation
 import JavaScriptCore
 
-/// DVD timing waits for one confirmed measurement on a real DVD. DVDs use the product list until then.
-public let dvdTimingReady = false
-
 public struct DiscTimingOptions: Codable, Sendable, Equatable {
     public var format: DiscProfile.Format
     /// Recorded sectors that can be read back.
@@ -13,11 +10,20 @@ public struct DiscTimingOptions: Codable, Sendable, Equatable {
     /// Read speeds in kB/s, best first.
     public var speeds: [Int]
 
+    /// The first speeds are the ones a real drive held at a constant spindle speed.
+    static func speeds(for format: DiscProfile.Format) -> [Int] {
+        switch format {
+        case .cd: [2822, 4233, 1764, 1411]
+        case .dvd: [5540, 8310, 2770, 11080]
+        case .bd: [17984, 26976, 8992]
+        }
+    }
+
     public init(format: DiscProfile.Format, readable: Int, capacity: Int, speeds: [Int]? = nil) {
         self.format = format
         self.readable = readable
         self.capacity = capacity
-        self.speeds = speeds ?? (format == .cd ? [2822, 4233, 1764, 1411] : [8310, 11080, 5540, 2770])
+        self.speeds = speeds ?? Self.speeds(for: format)
     }
 }
 
@@ -46,8 +52,8 @@ public enum DiscTimingError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .failed(_, let message): message
-        case .blankDisc: "This disc is blank. Only a finished disc can be measured."
-        case .unsupportedDisc(let name): "This disc cannot be measured. Found: \(name)."
+        case .blankDisc: "This disc is blank. Put in a finished disc from the same pack."
+        case .unsupportedDisc: "Put in a finished CD-R, DVD-R, DVD+R or BD-R from the pack you want to set up."
         case .script(let detail): "The measuring code did not run: \(detail)"
         }
     }
@@ -126,7 +132,7 @@ final class DiscTimingScript {
 final class ReadOnlyTransport: MMCTransport {
     static let allowed: Set<MMCCDB.Opcode> = [
         .testUnitReady, .getConfiguration, .readTOC, .readDiscInformation, .readTrackInformation,
-        .inquiry, .setCDSpeed, .read12,
+        .inquiry, .setCDSpeed, .read12, .readDiscStructure,
     ]
     private let inner: MMCTransport
 
@@ -159,7 +165,8 @@ struct DiscTimer {
     var clock: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
     var isCancelled: @Sendable () -> Bool = { Task.isCancelled }
     var pollInterval: TimeInterval = 0.25
-    var allowsDVD = dvdTimingReady
+    /// The disc types a measurement may start for.
+    var ready = DiscProfile.Format.measurementReady
 
     init(_ transport: MMCTransport) { self.transport = ReadOnlyTransport(transport) }
 
@@ -177,7 +184,28 @@ struct DiscTimer {
             atip = try session.readATIP(cancellable: true)
         }
         if let atip { profile = atip.profile }
-        let name = MMCCDB.profileName(profile)
+        // A finished DVD-R answers as DVD-ROM, and a finished BD-R can answer as BD-ROM. Only a
+        // recordable disc has the maker's code, so a pressed film is still refused.
+        var mediaId = atip?.code
+        switch profile {
+        case 0x0010:
+            mediaId = dvdMinusCode(session)
+            if mediaId != nil { profile = 0x0011 } else {
+                mediaId = dvdPlusCode(session)
+                if mediaId != nil { profile = 0x001B }
+            }
+        case 0x0011, 0x0013, 0x0014: mediaId = dvdMinusCode(session)
+        case 0x001A, 0x001B: mediaId = dvdPlusCode(session)
+        case 0x0040, 0x0041, 0x0042:
+            if let info = bdDiscInformation(session) {
+                if profile == 0x0040, MMCCDB.parseBDPolarity(info) != nil { profile = 0x0041 }
+                mediaId = MMCCDB.parseBDDiscMediaID(info)
+            }
+        default: break
+        }
+        guard let name = MMCCDB.recordableKind(profile) else {
+            throw DiscTimingError.unsupportedDisc(MMCCDB.profileName(profile))
+        }
         let format: DiscProfile.Format
         let capacity: Int
         switch profile {
@@ -186,9 +214,9 @@ struct DiscTimer {
             (format, capacity) = (.cd, Int(atip.sectors))
         case 0x0011, 0x0013, 0x0014: (format, capacity) = (.dvd, 2_297_888)
         case 0x001A, 0x001B: (format, capacity) = (.dvd, 2_295_104)
-        default: throw DiscTimingError.unsupportedDisc(name)
+        default: (format, capacity) = (.bd, BD.sectorsPerLayer)
         }
-        guard format == .cd || allowsDVD else { throw DiscTimingError.unsupportedDisc(name) }
+        guard ready.contains(format) else { throw DiscTimingError.unsupportedDisc(name) }
         let info = MMCCDB.parseDiscInformation(
             try session.read("READ DISC INFORMATION", MMCCDB.readDiscInformation(), length: 34, minimumLength: 34))
         guard !info.isBlank else { throw DiscTimingError.blankDisc }
@@ -196,9 +224,28 @@ struct DiscTimer {
         guard track.trackStartLBA == 0 else { throw DiscTimingError.unsupportedDisc("a disc whose first track starts late") }
         // A CD track written in one go ends with two run-out sectors that hold no data.
         let recorded = Int(track.trackSize) - (format == .cd ? 2 : 0)
-        return FinishedDisc(format: format, kind: name, mediaId: atip?.code,
+        return FinishedDisc(format: format, kind: name, mediaId: mediaId,
                             drive: "\(inquiry.vendor) \(inquiry.product)".trimmingCharacters(in: .whitespaces),
                             readable: max(0, min(recorded, capacity)), capacity: capacity)
+    }
+
+    private func dvdMinusCode(_ session: BurnSession) -> String? {
+        structure(session, "DVD-R", MMCCDB.readDVDStructure(format: 0x0E, allocation: 44), 44)
+            .flatMap(MMCCDB.parseDVDMinusCode)
+    }
+
+    private func dvdPlusCode(_ session: BurnSession) -> String? {
+        structure(session, "DVD+R", MMCCDB.readDVDStructure(format: 0x11, allocation: 260), 260)
+            .flatMap(MMCCDB.parseDVDPlusCode)
+    }
+
+    private func bdDiscInformation(_ session: BurnSession) -> [UInt8]? {
+        structure(session, "BD", MMCCDB.readBDDiscInformation(), 256)
+    }
+
+    /// Nil when the drive refuses, which it does on a disc of another type.
+    private func structure(_ session: BurnSession, _ name: String, _ cdb: [UInt8], _ length: Int) -> [UInt8]? {
+        try? session.read("READ DISC STRUCTURE \(name)", cdb, length: length, minimumLength: 4)
     }
 
     func measure(_ options: DiscTimingOptions, progress: (Double) -> Void = { _ in }) throws -> DiscTimingResult {
@@ -264,12 +311,32 @@ public final class SimulatedDisc: MMCTransport {
     var cached = false
     var onExecute: (([UInt8]) -> SCSIResult?)?
 
-    public init(_ profile: DiscProfile, recorded: Int, vendor: String = "HOLODISC", product: String = "Simulated CD") throws {
+    /// The profile number the drive answers. A finished DVD-R or BD-R often answers as a pressed disc.
+    var answersAs: UInt16
+
+    public init(_ profile: DiscProfile, recorded: Int, vendor: String = "HOLODISC", product: String? = nil) throws {
         track = try FittedSpiral(profile.fit)
         self.recorded = recorded
         mediaId = profile.mediaId
         self.vendor = vendor
-        self.product = product
+        switch profile.format {
+        case .cd: (answersAs, self.product) = (MMCCDB.cdRProfile, product ?? "Simulated CD")
+        case .dvd: (answersAs, self.product) = (profile.kind.hasPrefix("DVD+") ? 0x001B : 0x0010, product ?? "Simulated DVD")
+        case .bd: (answersAs, self.product) = (0x0040, product ?? "Simulated BD")
+        }
+    }
+
+    /// The disc that a virtual drive holds after a test burn.
+    static func finished(in drive: OpticalDrive) throws -> SimulatedDisc {
+        let (format, id): (DiscProfile.Format, String) = switch drive.kind {
+        case .cd: (.cd, "library:maxell-cd-r-700")
+        case .dvd: (.dvd, "library:tyg03")
+        case .bd: (.bd, "library:bd-r-verbatim-64099")
+        }
+        guard let stock = DiscProfile.library.first(where: { $0.id == id }) else {
+            throw DiscTimingError.unsupportedDisc("no simulated disc")
+        }
+        return try SimulatedDisc(stock, recorded: format.setupClusters * BD.sectorsPerCluster)
     }
 
     private func random() -> Double {
@@ -290,9 +357,13 @@ public final class SimulatedDisc: MMCTransport {
             return clock
         }
         let sign: Double = track.fit.format == .dvdr47 ? 1 : -1
-        // The drive reads this far past the sector's start before it can answer.
-        let lag = track.fit.format == .dvdr47 ? 16 : 211.0 / 98
-        let angle = sign * track.locate(sector: lba + lag, hint: &hint).theta / (2 * .pi)
+        // The drive reads this far before it can answer: a DVD block, a whole Blu-ray cluster.
+        let end = switch track.fit.format {
+        case .cdr700: lba + 211.0 / 98
+        case .dvdr47: lba + 16
+        case .bdr25: ((lba / Double(BD.sectorsPerCluster)).rounded(.down) + 1) * Double(BD.sectorsPerCluster)
+        }
+        let angle = sign * track.locate(sector: end, hint: &hint).theta / (2 * .pi)
         let period = 18.4 * (1 + 0.002 * sin(clock / 60000))
         // A seek takes 1.2 to 6 turns, then the drive waits for the sector to pass.
         let earliest = turned + 1.2 + 4.5 * random()
@@ -328,7 +399,7 @@ public final class SimulatedDisc: MMCTransport {
         case .getConfiguration:
             var b = [UInt8](repeating: 0, count: 8)
             b[3] = 4
-            MMCCDB.put16(&b, 6, track.fit.format == .dvdr47 ? 0x0011 : MMCCDB.cdRProfile)
+            MMCCDB.put16(&b, 6, answersAs)
             return fill(b)
         case .readTOC:
             guard track.fit.format == .cdr700 else { return .check(0x5, 0x24, 0) }
@@ -339,6 +410,9 @@ public final class SimulatedDisc: MMCTransport {
             if code.count == 3 { b.replaceSubrange(8..<11, with: code) }
             let frames = track.fit.sectors + 150
             b[12] = UInt8(frames / 4500); b[13] = UInt8(frames / 75 % 60); b[14] = UInt8(frames % 75)
+            return fill(b)
+        case .readDiscStructure:
+            guard let b = structure(cdb) else { return .check(0x5, 0x24, 0) }
             return fill(b)
         case .readDiscInformation:
             var b = [UInt8](repeating: 0, count: 34)
@@ -355,6 +429,40 @@ public final class SimulatedDisc: MMCTransport {
             answeredAt = answer(Double(lba))
             return SCSIResult(ioReturn: 0, status: 0, sense: nil, transferred: UInt64(BD.bytesPerSector))
         default: return .check(0x5, 0x20, 0)
+        }
+    }
+
+    /// The maker's code, where each recordable type keeps it.
+    private func structure(_ cdb: [UInt8]) -> [UInt8]? {
+        let code = Array(mediaId.utf8)
+        switch (track.fit.format, cdb[1] & 0x0F, cdb[7]) {
+        case (.dvdr47, 0, 0x0E) where answersAs != 0x001B && !mediaId.isEmpty:
+            var b = [UInt8](repeating: 0, count: 44)
+            (b[1], b[20], b[28]) = (42, 3, 4)
+            b.replaceSubrange(21..<27, with: (code + [UInt8](repeating: 0, count: 12))[0..<6])
+            b.replaceSubrange(29..<35, with: (code + [UInt8](repeating: 0, count: 12))[6..<12])
+            return b
+        case (.dvdr47, 0, 0x11) where answersAs == 0x001B && mediaId.count > 3:
+            // Maker, type and a two-digit revision, each after a dash.
+            let parts = mediaId.split(separator: "-", omittingEmptySubsequences: false).map { Array($0.utf8) }
+            guard parts.count == 3, let revision = UInt8(String(decoding: parts[2], as: UTF8.self)) else { return nil }
+            var b = [UInt8](repeating: 0, count: 260)
+            b.replaceSubrange(23..<(23 + min(8, parts[0].count)), with: parts[0].prefix(8))
+            b.replaceSubrange(31..<(31 + min(3, parts[1].count)), with: parts[1].prefix(3))
+            b[34] = revision
+            return b
+        case (.bdr25, 1, 0):
+            var b = [UInt8](repeating: 0, count: 256)
+            // One DI unit of a single-layer BD-R, written dark-on-bright (HTL).
+            (b[1], b[16]) = (114, 0x12)
+            b.replaceSubrange(4..<6, with: Array("DI".utf8))
+            b.replaceSubrange(12..<15, with: Array("BDR".utf8))
+            let parts = mediaId.split(maxSplits: 1, whereSeparator: { $0 == "-" || $0 == " " })
+            for (offset, part) in zip([104, 110], parts) {
+                for (i, c) in part.utf8.prefix(offset == 104 ? 6 : 3).enumerated() { b[offset + i] = c }
+            }
+            return b
+        default: return nil
         }
     }
 

@@ -10,8 +10,9 @@ struct DiscSetupStateTests {
                   nextWritableAddress: 0, freeBlocks: freeBlocks ?? (blank ? 359_000 : 0), supportsStreamingWrite: false)
     }
 
-    private func now(_ probe: DiscProbe?, _ text: String? = nil, drive: Bool = true, checking: Bool = false) -> DiscSetupState {
-        DiscSetupState(hasDrive: drive, isChecking: checking, probe: probe, issue: DriveIssue(text))
+    private func now(_ probe: DiscProbe?, _ text: String? = nil, drive: Bool = true, checking: Bool = false,
+                     ready: Set<DiscProfile.Format> = [.cd, .dvd, .bd]) -> DiscSetupState {
+        DiscSetupState(hasDrive: drive, isChecking: checking, probe: probe, issue: DriveIssue(text), ready: ready)
     }
 
     @Test func followsTheDiscInTheDrive() {
@@ -19,15 +20,20 @@ struct DiscSetupStateTests {
         #expect(now(nil, checking: true) == .checking)
         #expect(now(disc(0x09)) == .blank)
         #expect(now(disc(0x09, freeBlocks: 500_000)) == .problem)
-        #expect(now(disc(0x11)) == .dvd)
-        #expect(now(disc(0x41)) == .other)
+        #expect(now(disc(0x11)) == .blank && now(disc(0x1B)) == .blank && now(disc(0x41)) == .blank)
+        #expect(now(disc(0x11), ready: [.cd]) == .list && now(disc(0x41), ready: [.cd, .dvd]) == .list)
+        // A rewritable Blu-ray, a DVD-RAM and a two-layer DVD.
+        for profile: UInt16 in [0x43, 0x12, 0x2B] { #expect(now(disc(profile)) == .other) }
         #expect(now(disc(0)) == .empty)
     }
 
-    @Test func measuresAFinishedCDWhichIsNeverReadyToBurn() {
+    @Test func measuresAFinishedDiscWhichIsNeverReadyToBurn() {
         #expect(now(disc(0x09, blank: false)) == .finished)
         #expect(now(disc(0x08, blank: false)) == .finished)
-        #expect(now(disc(0x10, blank: false)) == .dvd)
+        for profile: UInt16 in [0x10, 0x11, 0x1B, 0x40, 0x41] {
+            #expect(now(disc(profile, blank: false)) == .finished)
+            #expect(now(disc(profile, blank: false), ready: [.cd]) == .list)
+        }
         // macOS mounted it, so the drive gives no answer.
         #expect(now(nil, DriveIssue.finishedDiscText) == .finished)
     }

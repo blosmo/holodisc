@@ -336,7 +336,7 @@ export async function probeDrive(driveId: string): Promise<DiscProbe> {
 
 /** A burned disc in the drive, as disc setup needs it. */
 export interface FinishedDisc {
-  format: "cdr700" | "dvdr";
+  format: "cdr700" | "dvdr" | "bdr";
   kind: string;
   mediaId: string | null;
   readable: number;
@@ -588,6 +588,7 @@ export interface HologramStreamSpec {
   dvdCalibration?: import("@holodisc/optical/dvd").DvdCalibration;
   dvdContrast?: boolean;
   dvdStock?: import("@holodisc/optical/mediaStock").SpiralFit;
+  fittedBdStock?: import("@holodisc/optical/mediaStock").SpiralFit;
   dvdEncoding?: "balanced-v1";
   carrierBytes: number[];
   fillerBytes: number[];

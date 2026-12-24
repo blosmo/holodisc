@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  discLibrary, dvdTimingReady, libraryFor, measuredProfile, needsPlainRing, setupRings, type DiscProfile, type ProfileFormat,
+  discLibrary, measurementReady, libraryFor, measuredProduct, measuredProfile, needsPlainRing, packCode, setupRings, type DiscProfile, type ProfileFormat,
 } from "@holodisc/optical/discProfiles";
 import type { TimingResult } from "@holodisc/optical/discTiming";
 import { burnHologramStream, cancelBurn, ejectDrive, inspectFinishedDisc, probeDrive, timeDiscReads, type BurnProgress, type DiscProbe, type FinishedDisc, type OpticalDrive } from "../tauriBridge";
 import { discKind, newProfileId, readStore, saveDiscProfile } from "../lib/discProfileStore";
 import { formatDriveRates } from "../lib/burnRates";
-import { measureDisc, packName, setupCopy, setupImageSpec, setupPreview, setupProblem, setupState, type SetupHost } from "../lib/discSetup";
+import { measureDisc, packName, setupCopy, setupImageSpec, setupFormat, setupPreview, setupProblem, setupState, type SetupHost } from "../lib/discSetup";
 import { BurnProgressCard, LaserChamber, useElapsedSecs } from "./BurnStage";
 import { IconCheckCircle, IconClose, IconDisc } from "./Icons";
 
@@ -148,7 +148,7 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
   }, [waiting, checking, round, look]);
 
   const kind = probe ? discKind(probe.profile) : null;
-  const format: ProfileFormat | null = probe?.detectedFormat === "cdr700" || probe?.detectedFormat === "dvdr" ? probe.detectedFormat : null;
+  const format = probe && setupFormat(probe);
 
   async function measure(afterBurn: boolean) {
     const control = abort.current = new AbortController();
@@ -161,7 +161,7 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
       else setStep({ at: "problem", ...setupProblem(error) });
       return;
     }
-    if (disc.format === "dvdr" && !dvdTimingReady) return setStep({ at: "problem", text: setupCopy.state.dvd.text, useList: true });
+    if (!measurementReady[disc.format]) return setStep({ at: "problem", text: setupCopy.state.list.text, useList: true });
     try {
       const result = await measureDisc(host, selected, disc, (fraction) => setStep({ at: "measure", format: disc.format, fraction }), control.signal);
       const profile = save(disc, result);
@@ -202,17 +202,18 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
 
   function save(disc: FinishedDisc, result: TimingResult) {
     const profile = measuredProfile({
-      id: newProfileId(), name: "New pack", format: disc.format, kind: disc.kind, mediaId: disc.mediaId,
+      id: newProfileId(), name: "New pack", format: disc.format, kind: disc.kind,
+      // After a test burn, the last probe still describes the blank.
+      mediaId: packCode(disc.kind, disc.mediaId, burned.current && probe?.isBlank ? probe.mediaId : null),
       drive: disc.drive, measuredAt: new Date().toISOString(), result,
     });
-    const same = libraryFor(disc.kind, disc.mediaId ?? "");
-    return keep(profile, same.length === 1 ? same[0].name : `${disc.kind} pack`);
+    return keep(profile, measuredProduct(profile)?.name ?? `${disc.kind} pack`);
   }
 
   /** Replaces the pack that is measured again. Otherwise adds a new one. */
   function keep(profile: DiscProfile, base: string) {
     const next = saveDiscProfile(again?.format === profile.format && again.kind === profile.kind
-      ? { ...profile, id: again.id, name: again.name, plainRing: again.plainRing }
+      ? { ...profile, id: again.id, name: again.name, plainRing: again.plainRing, mediaId: profile.mediaId || again.mediaId }
       : { ...profile, name: packName(base, readStore().profiles.map((p) => p.name)) });
     setSaved(next);
     return next;
@@ -230,7 +231,8 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
     } catch (error) { setNote(error instanceof Error ? error.message : String(error)); }
   }
 
-  const suggested = kind && probe?.mediaId ? new Set(libraryFor(kind, probe.mediaId).map((p) => p.id)) : new Set<string>();
+  const code = kind && packCode(kind, probe?.mediaId, probe?.isBlank ? probe.mediaId : null);
+  const suggested = kind && code ? new Set(libraryFor(kind, code).map((p) => p.id)) : new Set<string>();
   const listed = discLibrary
     .filter((p) => (!kind || p.kind === kind || !discLibrary.some((q) => q.kind === kind)) && (!format || p.format === format) && `${p.name} ${p.hub} ${p.mediaId} ${p.kind}`.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => Number(suggested.has(b.id)) - Number(suggested.has(a.id)));
@@ -243,7 +245,7 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
     {step.at === "choose" && <div className="disc-setup-center" aria-live="polite" aria-busy={state === "checking"}>
       {state === "blank" ? <RingDisc /> : <IconDisc size={56} aria-hidden="true" className="disc-setup-symbol" />}
       <h2 id="disc-setup-title" tabIndex={-1}>{setupCopy.state[state].title}</h2>
-      <p>{state === "problem" ? note || probe?.warning : setupCopy.state[state].text}</p>
+      <p>{state === "problem" ? note || probe?.warning : setupCopy.state[state].text}{state === "blank" && format && ` ${setupCopy.burnTime[format]}`}</p>
       {again && <p>This updates “{again.name}”.</p>}
       {physical.length > 1 && <select className="disc-setup-drives" aria-label="Drive" value={selected} onChange={(e) => setSelected(e.target.value)}>
         {physical.map((d) => <option key={d.id} value={d.id}>{d.displayName}</option>)}
@@ -251,10 +253,10 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
       <div className="disc-setup-actions" key={state}>
         {state === "blank" ? <button type="button" className="btn btn-primary" onClick={() => void burn()}>{setupCopy.burnTest}</button>
           : state === "finished" ? <button type="button" className="btn btn-primary" onClick={() => { burned.current = false; void measure(false); }}>{setupCopy.measure}</button>
-          : state === "dvd" ? <button type="button" className="btn btn-primary" onClick={() => setStep({ at: "list" })}>{setupCopy.listTitle}</button>
+          : state === "list" ? <button type="button" className="btn btn-primary" onClick={() => setStep({ at: "list" })}>{setupCopy.listTitle}</button>
           : <button type="button" className="btn" disabled={state === "checking"} onClick={() => void check()}>{setupCopy.checkAgain}</button>}
       </div>
-      {state !== "dvd" && <button type="button" className="disc-setup-link" onClick={() => setStep({ at: "list" })}>No spare disc? Choose from the list</button>}
+      {state !== "list" && <button type="button" className="disc-setup-link" onClick={() => setStep({ at: "list" })}>No spare disc? Choose from the list</button>}
     </div>}
 
     {step.at === "list" && <>

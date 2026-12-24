@@ -83,6 +83,9 @@ pub struct HologramStreamSpec {
     pub dvd_stock: Option<crate::spiral::SpiralFit>,
     #[serde(default)]
     pub dvd_encoding: Option<crate::cd_channel::CdEncoding>,
+    /// A measured Blu-ray pack. Replaces the media preset and its trim.
+    #[serde(default)]
+    pub fitted_bd_stock: Option<crate::spiral::SpiralFit>,
     #[serde(default)]
     pub carrier_bytes: Vec<u8>,
     #[serde(default)]
@@ -812,7 +815,13 @@ fn build_bd_optical_plan(spec: &HologramStreamSpec) -> Result<PreparedOpticalPla
         .transpose()?
         .unwrap_or(BluRayMediaPreset::Standard);
     let shear_trim_deg = spec.spiral_shear_trim_deg.unwrap_or(0.0);
-    let spiral = BluRaySpiralGeometry::from_preset(preset, shear_trim_deg);
+    let mut spiral = BluRaySpiralGeometry::from_preset(preset, shear_trim_deg);
+    let fitted = spec.fitted_bd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, -1.0)).transpose()?;
+    if let Some(fit) = spec.fitted_bd_stock {
+        spiral = BluRaySpiralGeometry::from_radii(fit.inner, fit.outer, spiral.track_length_mm, spiral.channel_bit_length_mm, 0.0);
+        // The measured track sets every angle, so never snap the last cluster to the nominal edge.
+        spiral.r1 += 0.01;
+    }
 
     let r_cov0 = spec.r_cov0_mm;
     let r_cov1 = spec.r_cov1_mm.max(r_cov0 + 1e-9);
@@ -1055,6 +1064,7 @@ fn build_bd_optical_plan(spec: &HologramStreamSpec) -> Result<PreparedOpticalPla
         anim_carrier_lens: spec.anim_carrier_lens.clone(),
         anim_carrier_pool: spec.anim_carrier_pool.clone(),
         spiral,
+        fitted,
         covered_lo: r_cov0,
         covered_hi: r_cov1,
         r_min,
@@ -1143,6 +1153,9 @@ impl HologramIsoReader {
         }
         if (spec.dvd_stock.is_some() || spec.dvd_encoding.is_some()) && !is_dvdr {
             return Err("This profile is for a DVD.".into());
+        }
+        if spec.fitted_bd_stock.is_some() && (is_dvdr || spec.format.eq_ignore_ascii_case("cdr700")) {
+            return Err("This profile is for a Blu-ray.".into());
         }
         let dvd_fitted = spec.dvd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, 1.0)).transpose()?;
         let (dvd_radius, dvd_pitch) = match spec.dvd_calibration {
@@ -1681,6 +1694,7 @@ pub fn minimal_stream_spec(
         dvd_contrast: false,
         dvd_stock: None,
         dvd_encoding: None,
+        fitted_bd_stock: None,
         // BD-R: 0x44 bright grating carrier, 0xAA TIR dark-field filler.
         // DVD-R: 0xAA bright 3T-4T carrier, 0x00 long-run dark filler.
         carrier_bytes: if is_dvd { vec![0xAA] } else { vec![0x44] },
@@ -1719,7 +1733,7 @@ pub fn minimal_stream_spec(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fast_optical::sector_keystream_fast;
+    use crate::fast_optical::{sector_keystream_fast, HD_CHANNEL_BITS_PER_RUB};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1741,18 +1755,40 @@ mod tests {
             let (inner, outer) = (p["innerMm"].as_f64().unwrap(), p["outerMm"].as_f64().unwrap());
             let fit = crate::spiral::SpiralFit {
                 sectors: p["sectors"].as_u64().unwrap(),
-                sector_length_mm: if cd { 16.0 } else { 38688.0 * 0.0001333 },
+                sector_length_mm: match p["format"].as_str().unwrap() {
+                    "cdr700" => 16.0,
+                    "dvdr" => 38688.0 * 0.0001333,
+                    _ => HD_CHANNEL_BITS_PER_RUB * 74.5e-6 / 32.0,
+                },
                 inner, outer,
                 pitch: std::array::from_fn(|i| p["pitch"][i].as_f64().unwrap()),
                 correction_deg_per_mm: p["twistDeg"].as_f64().unwrap() / (outer - inner),
             };
-            let spiral = crate::spiral::FittedSpiral::new(fit, if cd { -1.0 } else { 1.0 }).unwrap();
+            let spiral = crate::spiral::FittedSpiral::new(fit, if p["format"] == "dvdr" { 1.0 } else { -1.0 }).unwrap();
             for at in case["positions"].as_array().unwrap() {
                 let (r, theta) = spiral.locate(at["sector"].as_f64().unwrap());
                 assert!((r - at["radiusMm"].as_f64().unwrap()).abs() < 1e-9, "{at}");
                 assert!((theta - at["thetaRad"].as_f64().unwrap()).abs() < 1e-7, "{at} {theta}");
             }
             let clusters = case["clusters"].as_u64().unwrap();
+            if p["format"] == "bdr" {
+                let mut spec = minimal_stream_spec("bdr", clusters, None, None, None, vec![0], 1, 1);
+                spec.fitted_bd_stock = Some(fit);
+                // Every cluster starts on the measured track, and its end meets the next start.
+                let plan = build_bd_optical_plan(&spec).unwrap();
+                let track = plan.fitted.as_ref().unwrap();
+                for cluster in [0u32, 1000, 190_000, clusters as u32 - 1] {
+                    let (r, theta) = track.locate(f64::from(cluster) * 32.0);
+                    let (r_end, theta_end) = crate::fast_optical::spiral_eval_offset(
+                        r, theta, &plan.spiral, HD_CHANNEL_BITS_PER_RUB * 74.5e-6);
+                    let (r_next, theta_next) = track.locate(f64::from(cluster + 1) * 32.0);
+                    assert!((r_end - r_next).abs() < 1e-6, "{cluster}: {r_end} {r_next}");
+                    assert!((theta_end - theta_next).abs() < 2e-3, "{cluster}: {theta_end} {theta_next}");
+                }
+                spec.format = "dvdr".into();
+                assert!(HologramIsoReader::new(spec).is_err());
+                continue;
+            }
             let r_min = if cd { 25.0 } else { 24.0 };
             let field = (0..330).flat_map(|i| {
                 let r = r_min + (i as f64 + 0.5) / 330.0 * (58.0 - r_min);
@@ -1925,6 +1961,7 @@ mod tests {
             dvd_contrast: false,
             dvd_stock: None,
             dvd_encoding: None,
+            fitted_bd_stock: None,
             carrier_bytes: vec![0xAA],
             filler_bytes: vec![0x00],
             field_u8: vec![180u8; 16 * 32],

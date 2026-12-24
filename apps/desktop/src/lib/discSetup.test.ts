@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { discLibrary, measuredProfile, profileStock, type DiscProfile } from "@holodisc/optical/discProfiles";
+import { discLibrary, measuredProfile, measurementReady, profileStock, type DiscProfile } from "@holodisc/optical/discProfiles";
 import { simulatedDrive, twistBetween, type DriveFaults } from "@holodisc/optical/fixtures/simulatedDrive";
 import { mediaStocks } from "@holodisc/optical/mediaStock";
 import { TimingError } from "@holodisc/optical/discTiming";
+import { carrierLibrary } from "@holodisc/optical/gratingSolver";
 import { activeProfile, chooseDiscProfile, deleteDiscProfile, parseStore, readStore, saveDiscProfile } from "./discProfileStore";
 import { measureDisc, packName, setupImageSpec, setupProblem, setupState } from "./discSetup";
 
@@ -57,6 +58,12 @@ describe("disc setup", () => {
     expect(spec.cdCalibration?.plainRing).toBe(true);
     expect(setupImageSpec("cdr700", "ASUS BW-16D1HT").cdCalibration?.plainRing).toBe(false);
   });
+
+  it("draws bright rings on a dark Blu-ray", () => {
+    const spec = setupImageSpec("bdr", "");
+    const light = (bytes: number[]) => carrierLibrary().find((carrier) => String([...carrier.bytes]) === String(bytes))!.escapingFraction;
+    expect(light(spec.carrierBytes)).toBeGreaterThan(light(spec.fillerBytes) * 5);
+  });
 });
 
 describe("the next step", () => {
@@ -69,14 +76,17 @@ describe("the next step", () => {
     expect(now(null, "", { checking: true })).toBe("checking");
     expect(now(cd)).toBe("blank");
     expect(now({ ...cd, ready: false })).toBe("problem");
-    expect(now({ ready: true, isBlank: true, profile: 0x11, detectedFormat: "dvdr" })).toBe("dvd");
-    expect(now({ ready: true, isBlank: true, profile: 0x41, detectedFormat: "bdr" })).toBe("other");
+    expect(now({ ready: true, isBlank: true, profile: 0x11, detectedFormat: "dvdr" })).toBe(measurementReady.dvdr ? "blank" : "list");
+    expect(now({ ready: true, isBlank: true, profile: 0x41, detectedFormat: "bdr" })).toBe(measurementReady.bdr ? "blank" : "list");
+    // Rewritable Blu-ray.
+    expect(now({ ready: true, isBlank: true, profile: 0x43, detectedFormat: "bdr" })).toBe("other");
   });
 
-  it("measures a finished CD, which is never ready to burn", () => {
+  it("measures a finished disc, which is never ready to burn", () => {
     expect(now({ ...cd, ready: false, isBlank: false })).toBe("finished");
     expect(now({ ready: false, isBlank: false, profile: 0x08, detectedFormat: null })).toBe("finished");
-    expect(now({ ready: false, isBlank: false, profile: 0x10, detectedFormat: null })).toBe("dvd");
+    expect(now({ ready: false, isBlank: false, profile: 0x10, detectedFormat: null })).toBe(measurementReady.dvdr ? "finished" : "list");
+    expect(now({ ready: false, isBlank: false, profile: 0x40, detectedFormat: null })).toBe(measurementReady.bdr ? "finished" : "list");
   });
 
   it("tells an empty drive from a broken one", () => {

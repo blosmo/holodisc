@@ -50,6 +50,8 @@ final class DiscSetupModel: Identifiable {
     @ObservationIgnored private var wrote = false
     /// The disc in the drive holds the finished test rings.
     private(set) var burned = false
+    /// The maker's code from before the test burn, when the drive gave one.
+    @ObservationIgnored private var blankCode: String?
     private var job: Task<Void, Never>?
 
     init(studio: StudioModel, host: Host, again: DiscProfile?) {
@@ -74,9 +76,9 @@ final class DiscSetupModel: Identifiable {
 
     private var isDriveFree: Bool { drive != nil && !studio.isBurnActive && !studio.isProbingDrive && !studio.isEjecting }
     var probe: DiscProbe? { drive == nil ? nil : studio.driveProbe }
-    private var format: DiscProfile.Format? {
-        (probe?.recordableKind).flatMap { kind in DiscProfile.Format.allCases.first { $0.kinds.contains(kind) } }
-    }
+    var format: DiscProfile.Format? { probe.flatMap(DiscProfile.Format.init(setup:)) }
+    /// The disc types the app measures. Only the screenshot run changes it.
+    static var measured = DiscProfile.Format.measurementReady
 
     /// What the person sees while setup looks for a new disc by itself.
     private var shown: DiscSetupState?
@@ -84,7 +86,7 @@ final class DiscSetupModel: Identifiable {
 
     var state: DiscSetupState {
         shown ?? DiscSetupState(hasDrive: drive != nil, isChecking: studio.isProbingDrive || studio.isEjecting,
-                                probe: probe, issue: DriveIssue(studio.driveProbeError))
+                                probe: probe, issue: DriveIssue(studio.driveProbeError), ready: Self.measured)
     }
     /// Why the drive cannot use this disc.
     var reason: String? {
@@ -130,8 +132,9 @@ final class DiscSetupModel: Identifiable {
     func burnTestDisc() {
         guard state == .blank, isDriveFree, let format, let probe, let drive else { return }
         let plainRing = again?.plainRing ?? DiscProfile.needsPlainRing(format, drive: drive.displayName)
-        let burner = studio.burner, pace = StudioModel.simulatedPaceMBs
+        let burner = studio.burner, pace = StudioModel.simulatedPaceMBs, ready = Self.measured
         burned = false
+        blankCode = probe.mediaID
         do {
             var writer = try HybridISOWriter.setupDisc(format, plainRing: plainRing)
             // Refuse a disc that went in after the person pressed the button.
@@ -140,7 +143,7 @@ final class DiscSetupModel: Identifiable {
             burnProgress = .waiting(for: writer)
             burnProgressReceivedAt = Date()
             start(.burning, drive) { [writer] report in
-                try await burner.burnAndMeasure(writer, drive: drive, simulatedMBs: pace, onProgress: report)
+                try await burner.burnAndMeasure(writer, drive: drive, simulatedMBs: pace, ready: ready, onProgress: report)
             }
         } catch { step = .problem(error.localizedDescription, useList: false) }
     }
@@ -149,7 +152,7 @@ final class DiscSetupModel: Identifiable {
     func measureFinishedDisc() {
         guard state == .finished, isDriveFree else { return }
         burned = false
-        let project = DiscProject(title: "", mediaPreset: format == .dvd ? .dvdR47 : .cdR700)
+        let project = DiscProject(title: "", mediaPreset: (format ?? .cd).blankPreset)
         picture = Picture(format: project.discFormat, map: project.radialMap())
         measure()
     }
@@ -164,9 +167,9 @@ final class DiscSetupModel: Identifiable {
 
     private func measure() {
         guard let drive else { return }
-        let burner = studio.burner
+        let burner = studio.burner, ready = Self.measured
         beginMeasuring()
-        start(.measuring, drive) { try await burner.measure(drive, onProgress: $0) }
+        start(.measuring, drive) { try await burner.measure(drive, ready: ready, onProgress: $0) }
     }
 
     private func beginMeasuring() {
@@ -253,8 +256,6 @@ final class DiscSetupModel: Identifiable {
         case .failed(let code, _):
             return code == "unreadable" ? .problem(DiscSetupCopy.tooShort, useList: false)
                 : .problem(DiscSetupCopy.cannotMeasure, useList: true)
-        case .unsupportedDisc(let name) where name.hasPrefix("DVD"):
-            return .problem(DiscSetupCopy.text(.dvd), useList: true)
         default:
             // The drive could not read the disc it has just burned.
             if burned, !(error is DiscProfile.Invalid) { return .reload }
@@ -265,11 +266,7 @@ final class DiscSetupModel: Identifiable {
     // MARK: Save, look and ready
 
     private func save(_ measurement: OpticalBurner.DiscMeasurement) throws -> DiscProfile {
-        let disc = measurement.disc
-        let same = DiscProfile.library(kind: disc.kind, mediaId: disc.mediaId ?? "")
-        let base = same.count == 1 ? same[0].name : DiscSetupCopy.suggestedName(kind: disc.kind)
-        return try keep(.measured(name: base, format: disc.format, kind: disc.kind, mediaId: disc.mediaId,
-                                  drive: disc.drive, result: measurement.result))
+        try keep(.pack(for: measurement, blankCode: burned ? blankCode : nil, again: again))
     }
 
     /// Replaces the pack that is measured again. Otherwise adds a new one.
@@ -321,9 +318,7 @@ final class DiscSetupModel: Identifiable {
     var products: [Product] {
         let query = search.trimmingCharacters(in: .whitespaces)
         let kind = probe?.recordableKind
-        let same: Set<String> = if let kind, let code = probe?.mediaID {
-            Set(DiscProfile.library(kind: kind, mediaId: code).map(\.id))
-        } else { [] }
+        let same = Set(DiscProfile.library(sharingCodeOf: probe).map(\.id))
         let listed = DiscProfile.library.filter { product in
             if let kind { guard product.kind == kind else { return false } }
             else if let again { guard product.kind == again.kind else { return false } }

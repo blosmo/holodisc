@@ -183,15 +183,65 @@ extension StudioSnapshotQA {
         await save("22-burn-sheet-dvd-without-a-pack")
         model.showBurnSheet = false
         try? await Task.sleep(for: .milliseconds(600))
-        model.openDiscSetup(from: .studio)
-        guard let dvd = model.discSetup, await wait(10, { dvd.state == .dvd }) else { return fail("Setup sees no DVD") }
-        await save("23-dvd")
-        guard let product = dvd.products.first else { return fail("No DVD in the list") }
-        dvd.showProducts()
-        dvd.choose(product.profile)
-        guard dvd.step == .ready, model.discProfile(for: .dvdr47)?.name == product.profile.name else { return fail("The DVD was not saved") }
-        await save("24-dvd-ready")
-        dvd.close()
+        /// The same flow as for a CD, with a simulated DVD or Blu-ray. First the list, then a test burn and a measurement.
+        func setUp(_ format: DiscProfile.Format, _ drive: OpticalDrive, from number: Int, pack: DiscProfile) async -> Bool {
+            let name = format == .dvd ? "dvd" : "blu-ray"
+            func shot(_ offset: Int, _ step: String) async { await save(String(format: "%02d-%@-%@", number + offset, name, step)) }
+            // A simulated drive holds a blank of the project's own type.
+            model.setMediaPreset(format.blankPreset)
+            await waitForCompose(model)
+            model.selectDrive(drive)
+            DiscSetupModel.measured = [.cd]
+            defer { DiscSetupModel.measured = DiscProfile.Format.measurementReady }
+            model.openDiscSetup(from: .studio)
+            guard let setup = model.discSetup, await wait(10, { setup.state == .list }) else { return fail("Setup does not offer the \(name) list") }
+            await shot(0, "list-only")
+            setup.showProducts()
+            guard let product = setup.products.first, product.profile.format == format else { return fail("No \(name) in the list") }
+            await shot(1, "products")
+            setup.goBack()
+
+            DiscSetupModel.measured = Set(DiscProfile.Format.allCases)
+            guard await wait(10, { setup.state == .blank }) else { return fail("Setup sees no blank \(name)") }
+            await shot(2, "blank")
+            setup.showForSnapshot(.choose, state: .finished)
+            await shot(3, "finished")
+            setup.showForSnapshot(.choose)
+            StudioModel.simulatedPaceMBs = 60
+            setup.burnTestDisc()
+            guard await wait(60, { (setup.burnProgress?.fraction ?? 0) >= 0.02 || !setup.isWorking }), setup.isWorking else {
+                return fail("The simulated \(name) burn did not start: \(setup.step)")
+            }
+            await shot(4, "burning")
+            setup.stop()
+            guard await wait(30, { !setup.isWorking }) else { return fail("The \(name) burn did not stop") }
+            // Data reached the disc, so setup says that it is used. Go back and take a new one.
+            await shot(5, "burn-stopped")
+            setup.goBack()
+            guard await wait(10, { setup.state == .blank }) else { return fail("Stop left no usable \(name) screen") }
+
+            StudioModel.simulatedPaceMBs = nil
+            setup.burnTestDisc()
+            guard await wait(600, { !setup.isWorking }), setup.step == .look else {
+                return fail("\(name) setup did not reach the Look step: \(setup.step)")
+            }
+            guard let measured = model.discProfile(for: format.discFormat), measured.format == format, measured.source == .measured,
+                  measured.id != pack.id else { return fail("The measured \(name) pack was not saved") }
+            setup.showForSnapshot(.working(.measuring), measured: 0.5)
+            await shot(6, "measuring")
+            setup.showForSnapshot(.look)
+            await shot(7, "look")
+            setup.answerRings(seen: true)
+            guard setup.step == .ready else { return fail("“Yes” did not finish the \(name) pack: \(setup.step)") }
+            await save(String(format: "%02d-%@-ready", number + 8, name))
+            setup.close()
+            try? await Task.sleep(for: .milliseconds(600))
+            print("[QA] \(name) setup finished: \(measured.name), code \(measured.mediaId), ±\(measured.rmsDeg ?? 0)°")
+            return true
+        }
+        for (number, format, drive) in [(23, DiscProfile.Format.dvd, OpticalDrive.virtualDVDDryRun), (41, .bd, .virtualDryRun)] {
+            guard await setUp(format, drive, from: number, pack: saved) else { return false }
+        }
         print("[QA] Disc setup finished: \(saved.name), ±\(saved.rmsDeg ?? 0)°")
         return true
     }

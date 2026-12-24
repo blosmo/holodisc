@@ -132,7 +132,7 @@ public struct PrintQueueItem: Identifiable, Sendable {
     public let drive: OpticalDrive
     public let speed: BurnSpeed
     public let eject: Bool
-    /// The person's pack of CDs or DVDs, as it was when they added the design.
+    /// The person's pack of discs, as it was when they added the design.
     public let discProfile: DiscProfile?
     private let correction: PrintPlan.Correction
     private let requiredBlocks: Int

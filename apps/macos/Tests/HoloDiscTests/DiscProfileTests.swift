@@ -48,7 +48,7 @@ struct DiscProfileTests {
 
     @Test func matchesTheFileEveryPlatformIsTestedAgainst() throws {
         let cases = try JSONDecoder().decode([Golden].self, from: Data(contentsOf: goldenURL))
-        #expect(cases.map(\.profile.format) == [.cd, .dvd])
+        #expect(cases.map(\.profile.format) == [.cd, .dvd, .bd])
         for golden in cases {
             let profile = try golden.profile.checked()
             let spiral = try FittedSpiral(profile.fit)
@@ -58,6 +58,11 @@ struct DiscProfileTests {
                 #expect(abs(actual.theta - expected.thetaRad) < 1e-7, "\(profile.name) angle at \(expected.sector)")
             }
 
+            // A Blu-ray burn has no shared encoder yet, so its case holds the track alone.
+            guard profile.format != .bd else {
+                #expect(golden.hashes.isEmpty)
+                continue
+            }
             let field = wedges(profile.format)
             let rows = field.rMinMm...field.rMaxMm
             let cd = CDEtchingPlan(field: field, calibration: profile.format == .cd
@@ -78,12 +83,12 @@ struct DiscProfileTests {
         }
     }
 
-    @Test(arguments: [DiscProfile.Format.cd, .dvd])
+    @Test(arguments: DiscProfile.Format.allCases)
     func streamAndReferenceEncodeTheSameProfileDisc(_ format: DiscProfile.Format) throws {
-        var profile = try product(format == .cd ? "maxell-cd-r-700" : "tyg03")
+        var profile = try product(["cdr700": "maxell-cd-r-700", "dvdr": "tyg03", "bdr": "mkm-bd-r-verbatim-ime"][format.rawValue]!)
         profile.twistDeg = 3
         var project = DiscProject.starter()
-        project.mediaPreset = format == .cd ? .cdR700 : .dvdR47
+        project.mediaPreset = format.blankPreset
         project.discSpan = .lab
         // The profile replaces the project's own trim.
         project.spiralShearTrimDeg = 20
@@ -105,8 +110,33 @@ struct DiscProfileTests {
         }
     }
 
+    /// A pack with the numbers of a preset describes the same track, so it must draw the same disc.
+    @Test func aBluRayPackLikeThePresetBurnsTheSameDisc() throws {
+        let preset = BluRayMediaPreset.cmcmagBA5
+        let pack = DiscProfile(id: "same", name: "Same", format: .bd, kind: "BD-R", mediaId: "", source: .measured,
+                               sectors: BD.sectorsPerLayer, innerMm: preset.innerRadiusMm, outerMm: preset.outerRadiusMm, pitch: [0, 0, 0])
+        var project = DiscProject.starter()
+        project.mediaPreset = preset
+        project.discSpan = .halfDisc
+        let created = Date(timeIntervalSince1970: 1_796_000_000)
+        let plain = try HybridISOWriter(project: project, field: wedges(.bd), createdAt: created)
+        let measured = try HybridISOWriter(project: project, field: wedges(.bd), createdAt: created, discProfile: pack)
+        #expect(plain.plan.totalClusters == measured.plan.totalClusters)
+        var same = 0, all = 0, turned = 0
+        let last = plain.plan.totalClusters - 1
+        for cluster in [last / 5, last / 3, last / 2, last * 4 / 5, last] {
+            let a = try ClusterStream.scalarReferenceCluster(writer: plain, clusterIndex: cluster)
+            let b = try ClusterStream.scalarReferenceCluster(writer: measured, clusterIndex: cluster)
+            all += a.count
+            same += zip(a, b).reduce(0) { $0 + ($1.0 == $1.1 ? 1 : 0) }
+            // The test only means something where the picture changes within the cluster.
+            if Set(a).count > 1 { turned += 1 }
+        }
+        #expect(turned == 5 && Double(same) / Double(all) > 0.995, "\(same) of \(all) bytes")
+    }
+
     @Test func libraryNamesEveryProductAndKeepsAnAmbiguousCodeAmbiguous() throws {
-        #expect(DiscProfile.library.count == 29)
+        #expect(DiscProfile.library.count == 35)
         for profile in DiscProfile.library { #expect(try profile.checked() == profile) }
         #expect(try product("verbatim-dvd-plus-r-azo-43498").name == "Verbatim DVD+R AZO 43498")
         #expect(try product("ritek-cd-rw-excellent-x").name == "Ritek CD-RW Excellent X")
@@ -119,7 +149,7 @@ struct DiscProfileTests {
     @Test func libraryHoldsTheSharedMeasurements() throws {
         let object = try JSONSerialization.jsonObject(with: Data(contentsOf: stocksURL))
         let json = try #require(object as? [[Any]])
-        let rows = json.filter { ($0[1] as? String)?.hasPrefix("BD") == false }
+        let rows = json.filter { $0[1] as? String != "BD-RE" }
         #expect(rows.count == discLibraryRows.count)
         for (row, own) in zip(rows, discLibraryRows) {
             #expect(row[0] as? String == own.slug)
@@ -159,7 +189,7 @@ struct DiscProfileTests {
             #expect(throws: DiscProfile.Invalid.self) { _ = try DiscProfile.importing(Data(text.utf8)) }
         }
         #expect(throws: DiscProfile.Invalid(reason: "This pack is for an unsupported disc type.")) {
-            _ = try DiscProfile.importing(Data(#"{"version":1,"format":"bdr"}"#.utf8))
+            _ = try DiscProfile.importing(Data(#"{"version":1,"format":"hddvd"}"#.utf8))
         }
     }
 
@@ -191,6 +221,92 @@ struct DiscProfileTests {
         #expect(!DiscProfile.needsPlainRing(.dvd, drive: "BP71N"))
     }
 
+    /// The numbers of the first real test DVD. It said TYG03 after the burn and CMC MAG. AM3 after a reload.
+    private func realDVD(kind: String = "DVD-R", says code: String?, outer: Double = 57.98717025929404)
+        -> OpticalBurner.DiscMeasurement {
+        .init(disc: FinishedDisc(format: .dvd, kind: kind, mediaId: code, drive: "HL-DT-ST BD-RE BP71N",
+                                 readable: 2_064_384, capacity: 2_297_888),
+              result: .init(fit: .init(sectors: 2_297_888, sectorLengthMm: 5.1571104, inner: 23.93409048899608, outer: outer,
+                                       pitch: [2.2699828717757318e-05, -7.35921208263786e-05, 6.263468392509005e-05]),
+                            rmsDeg: 0.27, positions: 33, kBps: 5540))
+    }
+
+    @Test func aFinishedDVDGivesItsPackNoCodeAndItsTrackGivesTheName() throws {
+        for kind in ["DVD-R", "DVD-RW"] {
+            for code in ["TYG03", "CMC MAG. AM3", nil] {
+                let pack = try DiscProfile.pack(for: realDVD(kind: kind, says: code), blankCode: nil, again: nil)
+                #expect(pack.mediaId == "" && pack.kind == kind)
+                #expect(pack.name == (kind == "DVD-R" ? "Maxell DVD-R 16× (TYG03)" : "DVD-RW pack"))
+                // It fits every blank of its type, and no other type.
+                for blank in ["TYG03", "CMC MAG. AM3", nil] {
+                    #expect(pack.fits(format: .dvd, kind: kind, mediaId: blank))
+                }
+                #expect(!pack.fits(format: .dvd, kind: "DVD+R", mediaId: nil))
+            }
+        }
+        // An unknown track gets the plain name, whatever the code says.
+        #expect(try DiscProfile.pack(for: realDVD(says: "TYG03", outer: 57.9), blankCode: nil, again: nil).name == "DVD-R pack")
+    }
+
+    @Test func aDVDPackKeepsTheCodeOfItsBlank() throws {
+        let finished = realDVD(says: "CMC MAG. AM3")
+        #expect(try DiscProfile.pack(for: finished, blankCode: "TYG03", again: nil).mediaId == "TYG03")
+        var old = try product("tyg03")
+        old.mediaId = "OLD"
+        #expect(try DiscProfile.pack(for: finished, blankCode: "TYG03", again: old).mediaId == "OLD")
+        old.mediaId = ""
+        #expect(try DiscProfile.pack(for: finished, blankCode: "TYG03", again: old).mediaId == "")
+        old.kind = "DVD+R"
+        #expect(try DiscProfile.pack(for: finished, blankCode: "TYG03", again: old).mediaId == "TYG03")
+    }
+
+    /// The first real Blu-ray setup disc. Only `bd-r-verbatim-64099` has its code, and that track is 47° away.
+    @Test func aBluRayIsNamedAfterItsTrackAndKeepsItsCode() throws {
+        let pack = try DiscProfile.pack(for: .init(
+            disc: FinishedDisc(format: .bd, kind: "BD-R", mediaId: "CMCMAG BA5", drive: "HL-DT-ST BD-RE BP71N",
+                               readable: 11_840_000, capacity: 12_219_392),
+            result: .init(fit: .init(sectors: 12_219_392, sectorLengthMm: 2.239972875, inner: 23.986974835592743,
+                                     outer: 57.98794213110373,
+                                     pitch: [2.3121119480785933e-05, -7.218475050315593e-05, 5.886821325993993e-05]),
+                          rmsDeg: 0.361, positions: 37, kBps: 17_984)), blankCode: nil, again: nil)
+        #expect(DiscProfile.library(kind: "BD-R", mediaId: "CMCMAG BA5").map(\.id) == ["library:bd-r-verbatim-64099"])
+        #expect(pack.name == "BD-R pack" && pack.mediaId == "CMCMAG BA5")
+    }
+
+    /// The track gives the name for every disc type, also when the code belongs to no or several products.
+    @Test func otherDiscsKeepTheirCodeAndTakeTheNameOfTheirTrack() throws {
+        for slug in ["maxell-cd-r-700", "arita-dvd-plus-r-f16", "bd-r-verbatim-64099"] {
+            let stock = try product(slug)
+            for code in [stock.mediaId, "UNKNOWN"] {
+                let pack = try DiscProfile.pack(for: .init(
+                    disc: FinishedDisc(format: stock.format, kind: stock.kind, mediaId: code, drive: "Drive",
+                                       readable: 300_000, capacity: stock.sectors),
+                    result: .init(fit: .init(sectors: stock.sectors, sectorLengthMm: stock.fit.sectorLengthMm,
+                                             inner: stock.innerMm, outer: stock.outerMm, pitch: stock.pitch),
+                                  rmsDeg: 0.3, positions: 30, kBps: 2822)), blankCode: "OTHER", again: nil)
+                #expect(pack.mediaId == code && pack.name == stock.name)
+            }
+        }
+    }
+
+    @Test func everyDVDProductHasATrackOfItsOwn() throws {
+        for stock in DiscProfile.library where stock.kind == "DVD-R" {
+            #expect(try stock.productWithSameTrack()?.id == stock.id, "\(stock.name)")
+        }
+    }
+
+    @Test func aFinishedDVDNeverSuggestsProductsByCode() throws {
+        var probe = try BurnSession(transport: VirtualBurnerTransport(mediaID: "97:26.66", profile: MMCCDB.cdRProfile),
+                                    isCancelled: { false }).probe()
+        #expect(DiscProfile.library(sharingCodeOf: nil).isEmpty)
+        for (profile, code, blank, found) in [(0x0011, "TYG03", true, true), (0x0011, "TYG03", false, false),
+                                              (0x0014, "TYG03", false, false), (0x0009, "97:26.66", false, true),
+                                              (0x001B, "RITEK-F16-01", false, true)] as [(UInt16, String, Bool, Bool)] {
+            (probe.profile, probe.mediaID, probe.isBlank) = (profile, code, blank)
+            #expect(DiscProfile.library(sharingCodeOf: probe).isEmpty != found, "\(code) \(blank)")
+        }
+    }
+
     @Test func setupDiscIsFourPlainRingsOverTheWholeDisc() throws {
         for format in DiscProfile.Format.allCases {
             let field = DiscProfile.setupRingField(format)
@@ -198,8 +314,26 @@ struct DiscProfileTests {
             #expect(field.brightness[Int((29 - field.rMinMm) * 10)] == 1)
             #expect(field.brightness[Int((33 - field.rMinMm) * 10)] == 0)
             let writer = try HybridISOWriter.setupDisc(format, plainRing: false)
-            #expect(writer.plan.totalClusters == format.discFormat.clustersPerLayer)
+            #expect(writer.plan.totalClusters == [.cd: CD.clustersPerLayer, .dvd: 64_512, .bd: 370_000][format])
             #expect(writer.plan.usesDirectPhysicalRadius)
+        }
+    }
+
+    @Test func blurayTestDiscHasBrightRingsOnDark() throws {
+        let writer = try HybridISOWriter.setupDisc(.bd, plainRing: false)
+        let track = BluRaySpiralGeometry(preset: writer.project.mediaPreset, shearTrimDeg: 0)
+        for (radius, byte) in [(29.5, UInt8(0x44)), (33.5, 0xAA), (37.5, 0x44), (42, 0xAA),
+                               (45.5, 0x44), (49.5, 0xAA), (53.5, 0x44)] {
+            var low = 0, high = writer.plan.totalClusters
+            while low < high {
+                let middle = (low + high) / 2
+                let bit = Double(middle) * Double(BD.channelBitsPerRUB)
+                if track.point(atChannelBit: bit).radiusMm < radius { low = middle + 1 } else { high = middle }
+            }
+            #expect(low < writer.plan.totalClusters)
+            let bytes = try ClusterStream.scalarReferenceCluster(writer: writer, clusterIndex: low)
+            let key = sectorKeystream(psn: BD.firstLayer0PSN + low * BD.sectorsPerCluster, byteCount: BD.bytesPerSector)
+            #expect(zip(bytes, key).allSatisfy { $0 ^ $1 == byte }, "radius \(radius)")
         }
     }
 
@@ -263,6 +397,7 @@ struct DiscProfileTests {
     /// The numbers a drive reports, and the type each one means. Same table as `discKind` on the desktop.
     private static let kinds: [(UInt16, String)] = [
         (0x09, "CD-R"), (0x0A, "CD-RW"), (0x11, "DVD-R"), (0x13, "DVD-RW"), (0x14, "DVD-RW"), (0x1A, "DVD+RW"), (0x1B, "DVD+R"),
+        (0x41, "BD-R"), (0x42, "BD-R"),
     ]
 
     @Test func aProfileFitsOnlyItsOwnTypeOfDisc() throws {

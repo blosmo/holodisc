@@ -422,23 +422,42 @@ pub fn mode_select_write_parameters(length: u16) -> Vec<u8> {
     c
 }
 
-/// Prepare Write Parameters mode page 05h for a closed, single-session Mode 1 TAO CD.
-pub fn cd_mode1_parameters(response: &[u8]) -> Option<Vec<u8>> {
+/// The drive's Write Parameters mode page 05h as MODE SELECT data: an empty header, then the page.
+fn write_parameters(response: &[u8], min_len: usize) -> Option<Vec<u8>> {
     let response = response.get(..usize::from(be16(response, 0)) + 2)?;
     let start = 8 + usize::from(be16(response, 6));
     let page = response.get(start..)?;
     let len = usize::from(*page.get(1)?) + 2;
-    if page[0] & 0x7f != 0x05 || len < 10 {
+    if page[0] & 0x7f != 0x05 || len < min_len {
         return None;
     }
     let mut parameters = vec![0; 8];
     parameters.extend_from_slice(page.get(..len)?);
+    parameters[8] = 0x05;
+    Some(parameters)
+}
+
+/// Prepare Write Parameters mode page 05h for a closed, single-session Mode 1 TAO CD.
+pub fn cd_mode1_parameters(response: &[u8]) -> Option<Vec<u8>> {
+    let mut parameters = write_parameters(response, 10)?;
     let page = &mut parameters[8..];
-    page[0] = 0x05;
     page[2] = (page[2] & 0x40) | 0x01; // Preserve BUFE, select track-at-once.
     page[3] = 0x04; // Data track, close session and disc.
     page[4] = 0x08; // Mode 1, 2048-byte host blocks.
     page[8] = 0x00; // CD-ROM session format.
+    Some(parameters)
+}
+
+/// Prepare Write Parameters mode page 05h for a single-session DVD-R written from the start.
+/// These are the values that growisofs sends. Without them the drive uses its own default.
+pub fn dvd_r_parameters(response: &[u8]) -> Option<Vec<u8>> {
+    let mut parameters = write_parameters(response, 14)?;
+    let page = &mut parameters[8..];
+    page[2] = 0x60; // Incremental, buffer underrun protection, link size is valid.
+    page[3] = 0x25; // Fixed packets, data track, close session and disc.
+    page[4] = 0x08; // Mode 1, 2048-byte host blocks.
+    page[5] = 0x10; // Link size: one 16-sector error correction block.
+    page[10..14].copy_from_slice(&[0, 0, 0, 0x10]); // Packet size: the same.
     Some(parameters)
 }
 
@@ -857,6 +876,19 @@ mod tests {
 
         response[1] = 19; // The declared reply ends before the page does.
         assert!(cd_mode1_parameters(&response).is_none());
+    }
+
+    #[test]
+    fn dvd_r_write_page_matches_growisofs() {
+        let mut response = [0u8; 60];
+        response[1] = 58;
+        response[8] = 0x85; // PS bit set in the reply; it must be clear in MODE SELECT.
+        response[9] = 50;
+        response[10] = 0x12; // Test write on, disc-at-once.
+        let parameters = dvd_r_parameters(&response).unwrap();
+        assert_eq!(parameters.len(), 60);
+        assert_eq!(parameters[..22], [0, 0, 0, 0, 0, 0, 0, 0, 0x05, 50, 0x60, 0x25, 8, 16, 0, 0, 0, 0, 0, 0, 0, 16]);
+        assert!(dvd_r_parameters(&response[..21]).is_none());
     }
 
     #[test]

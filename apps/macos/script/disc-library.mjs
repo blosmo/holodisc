@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Copies the CD and DVD rows of src/bd/stockMeasurements.json into Swift.
+// Copies the recordable rows of src/bd/stockMeasurements.json into Swift.
 // Run it after that file changes. `--check` fails when the copy is out of date.
 import { readFileSync, writeFileSync } from "node:fs";
 
@@ -9,7 +9,7 @@ const target = new URL(
   import.meta.url,
 );
 const rows = JSON.parse(readFileSync(source, "utf8")).filter(
-  ([, kind]) => !kind.startsWith("BD"),
+  ([, kind]) => kind !== "BD-RE",
 );
 const lines = rows.map(
   ([slug, kind, mediaId, hub, sectors, inner, outer, a, b, c]) =>

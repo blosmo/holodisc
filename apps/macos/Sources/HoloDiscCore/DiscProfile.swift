@@ -7,19 +7,69 @@ import Foundation
 /// products whose tracks differ by many turns. A code only suggests a profile.
 public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
     public enum Format: String, Codable, Sendable, Hashable, CaseIterable {
-        case cd = "cdr700", dvd = "dvdr"
+        case cd = "cdr700", dvd = "dvdr", bd = "bdr"
 
-        public init?(_ format: DiscFormat) {
+        public init(_ format: DiscFormat) {
             switch format {
             case .cdr700: self = .cd
             case .dvdr47: self = .dvd
-            case .bdr25: return nil
+            case .bdr25: self = .bd
             }
         }
 
-        public var discFormat: DiscFormat { self == .cd ? .cdr700 : .dvdr47 }
-        public var kinds: [String] { self == .cd ? ["CD-R", "CD-RW"] : ["DVD-R", "DVD+R", "DVD-RW", "DVD+RW"] }
-        var sectorLengthMm: Double { self == .cd ? 16 : 38688 * 0.0001333 }
+        public var discFormat: DiscFormat {
+            switch self {
+            case .cd: .cdr700
+            case .dvd: .dvdr47
+            case .bd: .bdr25
+            }
+        }
+
+        public var kinds: [String] {
+            switch self {
+            case .cd: ["CD-R", "CD-RW"]
+            case .dvd: ["DVD-R", "DVD+R", "DVD-RW", "DVD+RW"]
+            case .bd: ["BD-R"]
+            }
+        }
+
+        var sectorLengthMm: Double {
+            switch self {
+            case .cd: 16
+            case .dvd: 38688 * 0.0001333
+            case .bd: BD.sectorTrackLengthMm
+            }
+        }
+
+        fileprivate var sectorRange: ClosedRange<Int> {
+            switch self {
+            case .cd: 250_000...420_000
+            case .dvd: 2_200_000...2_400_000
+            case .bd: 12_000_000...12_300_000
+            }
+        }
+
+        /// The stock a project uses when no pack or product sets one.
+        public var blankPreset: BluRayMediaPreset {
+            switch self {
+            case .cd: .cdR700
+            case .dvd: .dvdR47
+            case .bd: .standard
+            }
+        }
+
+        /// Size of the test disc. It must reach almost to the outer edge: a short one leaves the edge unmeasured.
+        var setupClusters: Int {
+            switch self {
+            case .cd: CD.clustersPerLayer
+            case .dvd: 64_512
+            case .bd: 370_000
+            }
+        }
+
+        /// Disc types the app can measure. A type is on after one real disc confirmed its read delay.
+        /// The others use the product list. The same switch as `measurementReady` in `discProfiles.ts`.
+        public static let measurementReady: Set<Format> = [.cd, .dvd, .bd]
     }
 
     public enum Source: String, Codable, Sendable, Hashable { case measured, library }
@@ -29,9 +79,9 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
     /// What the person calls the pack.
     public var name: String
     public var format: Format
-    /// CD-R, CD-RW, DVD-R or DVD+R.
+    /// CD-R, CD-RW, DVD-R, DVD+R or BD-R.
     public var kind: String
-    /// ATIP or DVD manufacturer code. Empty when the drive reports none.
+    /// ATIP, DVD or Blu-ray manufacturer code. Empty when the drive reports none.
     public var mediaId: String
     public var source: Source
     public var sectors: Int
@@ -93,7 +143,7 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
         guard (22...27).contains(innerMm) else { throw Invalid(reason: "The inner edge must be between 22 and 27 mm.") }
         guard (55...60).contains(outerMm) else { throw Invalid(reason: "The outer edge must be between 55 and 60 mm.") }
         guard (-45...45).contains(twistDeg) else { throw Invalid(reason: "Twist must be between −45° and 45°.") }
-        guard (format == .cd ? 250_000...420_000 : 2_200_000...2_400_000).contains(sectors) else {
+        guard format.sectorRange.contains(sectors) else {
             throw Invalid(reason: "The disc length is out of range.")
         }
         guard pitch.count == 3, pitch.allSatisfy({ (-0.05...0.05).contains($0) }) else {
@@ -180,6 +230,45 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
             measuredAt: measuredAt.formatted(.iso8601), rmsDeg: result.rmsDeg).checked()
     }
 
+    /// One finished DVD-R reported TYG03 right after its burn and CMC MAG. AM3 after a reload.
+    /// For these discs only the code of a blank counts. See `docs/STOCK_CALIBRATION.md`.
+    static func codeNeedsBlank(_ kind: String) -> Bool { kind == "DVD-R" || kind == "DVD-RW" }
+
+    /// The pack for a disc that was just measured. `blankCode` is the code from before this run's own
+    /// burn, nil for a disc that was burned earlier. `again` is the pack that is measured again.
+    /// The desktop app follows the same rule.
+    public static func pack(for measurement: OpticalBurner.DiscMeasurement, blankCode: String?,
+                            again: DiscProfile?) throws -> DiscProfile {
+        let disc = measurement.disc
+        var pack = try measured(name: "\(disc.kind) pack", format: disc.format, kind: disc.kind, mediaId: disc.mediaId,
+                                drive: disc.drive, result: measurement.result)
+        if codeNeedsBlank(disc.kind) {
+            // Without a code the disc type decides, so the pack still fits its own blanks.
+            pack.mediaId = again?.kind == disc.kind ? again?.mediaId ?? "" : blankCode ?? ""
+        }
+        // A code only suggests a product. A real CMCMAG BA5 disc is 47° from the one row with that code.
+        if let product = try pack.productWithSameTrack() { pack.name = product.name }
+        return pack
+    }
+
+    /// The only library product of this type whose track turns like this one. Other DVD-R products
+    /// are more than 1,800° apart, and two discs of one product less than 1°.
+    func productWithSameTrack(within degrees: Double = 30) throws -> DiscProfile? {
+        let own = try FittedSpiral.cached(fit)
+        let close = try Self.library.filter { product in
+            guard product.kind == kind else { return false }
+            let track = try FittedSpiral.cached(product.fit)
+            let end = 0.93 * Double(min(sectors, product.sectors))
+            let turns = (0...40).map { i in
+                let sector = end * Double(i) / 40
+                return (own.locate(sector: sector).theta - track.locate(sector: sector).theta) * 180 / .pi
+            }
+            // A constant turn between the two maps does not count.
+            return turns.max()! - turns.min()! <= degrees
+        }
+        return close.count == 1 ? close[0] : nil
+    }
+
     // MARK: Library
 
     /// Published and measured products a person can pick instead of burning a test disc.
@@ -197,6 +286,13 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
         let code = lookupCode(mediaId, kind: kind)
         guard !code.isEmpty else { return [] }
         return library.filter { $0.kind == kind && lookupCode($0.mediaId, kind: kind) == code }
+    }
+
+    /// Library products with the code of the disc in the drive. A finished DVD-R has no code to trust.
+    public static func library(sharingCodeOf probe: DiscProbe?) -> [DiscProfile] {
+        guard let probe, let kind = probe.recordableKind, let code = probe.mediaID,
+              probe.isBlank || !codeNeedsBlank(kind) else { return [] }
+        return library(kind: kind, mediaId: code)
     }
 
     /// `normalize` in `src/bd/mediaStock.ts`.
@@ -251,11 +347,13 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
 
     /// The test image: four plain rings from the inner to the outer edge.
     public static func setupRingField(_ format: Format) -> HologramField {
-        let rMin = format == .cd ? CD.innerRadiusMm : DVD.innerRadiusMm, rMax = 58.0
+        let rMin = format == .cd ? CD.innerRadiusMm : BD.innerRadiusMm, rMax = 58.0
         let bins = Int(((rMax - rMin) * 10).rounded())
         var field = HologramField.blank(radialBins: bins, angularBins: 1)
         field.rMinMm = rMin
         field.rMaxMm = rMax
+        // Layer 0. Without it the Blu-ray writer draws every ring dark.
+        field.cells = [solveGratingCell(targetPeriodUm: 1.19, brilliance: 1)]
         for i in 0..<bins {
             let r = rMin + (Double(i) + 0.5) / 10
             if setupRings.contains(where: { r >= $0.lowerBound && r < $0.upperBound }) {
@@ -285,17 +383,20 @@ struct DiscLibraryRow: Sendable {
         self.pitch = pitch
     }
 
+    private var format: DiscProfile.Format { kind.hasPrefix("CD") ? .cd : kind.hasPrefix("DVD") ? .dvd : .bd }
+
     var profile: DiscProfile {
-        DiscProfile(id: "library:\(slug)", name: name, format: kind.hasPrefix("CD") ? .cd : .dvd, kind: kind,
+        DiscProfile(id: "library:\(slug)", name: name, format: format, kind: kind,
                     mediaId: mediaId, source: .library, sectors: sectors, innerMm: inner, outerMm: outer, pitch: pitch)
     }
 
     private static let names = [
         "maxell-cd-r-700": "Maxell CD-R 700 MB", "tyg03": "Maxell DVD-R 16× (TYG03)",
         "cmc1579": "CMC CD-R (CWLHT-1579)", "cmc1744": "CMC CD-R (CWLHT-1744)",
+        "ime-bx6a031": "Verbatim BD-R (MK-BX6A031)",
     ]
     private static let words = [
-        "cd": "CD", "dvd": "DVD", "rw": "RW", "r": "R", "azo": "AZO", "hp": "HP", "mrd": "MRD", "vpl": "VPL",
+        "cd": "CD", "dvd": "DVD", "bd": "BD", "mkm": "MKM", "ime": "IMe", "br3": "BR3", "rw": "RW", "r": "R", "azo": "AZO", "hp": "HP", "mrd": "MRD", "vpl": "VPL",
         "mcc": "MCC", "cmcmag": "CMC MAG",
     ]
 
@@ -306,6 +407,6 @@ struct DiscLibraryRow: Sendable {
         }
         return words.joined(separator: " ")
             .replacingOccurrences(of: "\\b(CD|DVD) Plus (RW|R)\\b", with: "$1+$2", options: .regularExpression)
-            .replacingOccurrences(of: "\\b(CD|DVD) (RW|R)\\b", with: "$1-$2", options: .regularExpression)
+            .replacingOccurrences(of: "\\b(CD|DVD|BD) (RW|R)\\b", with: "$1-$2", options: .regularExpression)
     }
 }

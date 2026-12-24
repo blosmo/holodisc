@@ -63,10 +63,11 @@ export function studioTargetClusters({ span, format }: Pick<StudioDocument, "spa
   return format === "dvdr" ? FULL_DVD_CLUSTERS : FULL_DISC_CLUSTERS;
 }
 
-export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast" | "discProfile">) {
+export function studioStock(doc: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast" | "discProfile">):
+  Pick<IsoBuildOptions, "cdCalibration" | "dvdStock" | "dvdEncoding" | "fittedBdStock" | "dvdCalibration" | "dvdContrast" | "bdStock" | "spiralShearTrimDeg"> {
   const stock = doc.mediaPreset;
   // A profile carries the whole track, its own twist and its own symbols.
-  if (doc.discProfile?.format === doc.format) return { ...profileImageOptions(doc.discProfile), bdStock: "standard" as const, spiralShearTrimDeg: 0 };
+  if (doc.discProfile?.format === doc.format) return profileImageOptions(doc.discProfile);
   return {
     ...(doc.format === "dvdr" ? { dvdCalibration: doc.dvdCalibration, dvdContrast: doc.dvdContrast } : {}),
     bdStock: doc.format === "bdr" && stock !== "sonyBD" ? parseStock(stock) : "standard" as const,

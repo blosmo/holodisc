@@ -606,6 +606,8 @@ pub struct PreparedOpticalPlan {
     pub anim_carrier_pool: Option<Vec<u8>>,
 
     pub spiral: BluRaySpiralGeometry,
+    /// A measured pack. It places the start of every cluster; `spiral` curves the 72 mm after it.
+    pub fitted: Option<crate::spiral::FittedSpiral>,
     pub covered_lo: f64,
     pub covered_hi: f64,
     pub r_min: f64,
@@ -759,9 +761,10 @@ impl PreparedOpticalPlan {
     ) -> Option<BdPlanStats> {
         assert!(scratch_plain.len() >= HD_CLUSTER_BYTES);
         assert!(dst.len() >= HD_CLUSTER_BYTES);
-        let (r0_c, theta0_c) = self
-            .spiral
-            .point_at_channel_bit((cluster_index as f64) * HD_CHANNEL_BITS_PER_RUB);
+        let (r0_c, theta0_c) = match &self.fitted {
+            Some(track) => track.locate(f64::from(cluster_index) * 32.0),
+            None => self.spiral.point_at_channel_bit((cluster_index as f64) * HD_CHANNEL_BITS_PER_RUB),
+        };
         let c_plan = self.as_c_plan();
         if self.use_viterbi_trellis {
             let stats = unsafe {
@@ -980,6 +983,7 @@ mod tests {
             anim_carrier_lens: None,
             anim_carrier_pool: None,
             spiral,
+            fitted: None,
             covered_lo: spiral.r0,
             covered_hi: spiral.r1,
             r_min: 24.0,

@@ -3,7 +3,7 @@ import HoloDiscCore
 import Observation
 import SwiftUI
 
-/// Measure one pack of CDs or DVDs and save it. One screen, one main button.
+/// Measure one pack of discs and save it. One screen, one main button.
 struct DiscSetupSheet: View {
     @Bindable var setup: DiscSetupModel
     private enum Field { case leave, search }
@@ -56,7 +56,7 @@ struct DiscSetupSheet: View {
     /// The disc in the drive decides what this screen says and which button it has.
     private var choose: some View {
         let state = setup.state
-        return centered(DiscSetupCopy.title(state), state == .problem ? setup.reason ?? "" : DiscSetupCopy.text(state)) {
+        return centered(DiscSetupCopy.title(state), state == .problem ? setup.reason ?? "" : DiscSetupCopy.text(state, setup.format ?? .cd)) {
             if state == .blank { SetupDiscDiagram() } else { symbol("opticaldisc") }
         } detail: {
             if let again = setup.again { Text(DiscSetupCopy.updates(again.name)).foregroundStyle(.secondary) }
@@ -68,7 +68,7 @@ struct DiscSetupSheet: View {
                 .fixedSize()
             }
             if state == .blank, setup.drive?.isVirtual == false, ParallelsWatch.shared.isOpen { ParallelsNotice() }
-            if state != .dvd {
+            if state != .list {
                 Button(DiscSetupCopy.noSpareDisc, action: setup.showProducts)
                     .buttonStyle(.link)
                     .controlSize(.regular)
@@ -220,7 +220,7 @@ struct DiscSetupSheet: View {
             // No Return key here. This button writes to a disc.
             Button(DiscSetupCopy.burnTest, action: setup.burnTestDisc).buttonStyle(.borderedProminent)
         case .finished: primary(DiscSetupCopy.measure, action: setup.measureFinishedDisc)
-        case .dvd: primary(DiscSetupCopy.listTitle, action: setup.showProducts)
+        case .list: primary(DiscSetupCopy.listTitle, action: setup.showProducts)
         case .checking: Button(DiscSetupCopy.checkAgain, action: setup.checkDisc).disabled(true)
         case .noDrive, .empty, .other, .problem: Button(DiscSetupCopy.checkAgain, action: setup.checkDisc)
         }

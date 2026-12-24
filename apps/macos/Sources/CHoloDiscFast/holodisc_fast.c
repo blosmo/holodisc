@@ -1008,11 +1008,17 @@ void hd_worker_process_batch(const hd_cluster_plan_t *plan,
                              int32_t cluster_count,
                              uint32_t first_layer0_psn,
                              const uint32_t *holo_sector_masks,
+                             const hd_track_point_t *track,
                              int32_t *next_index_atomic,
                              int32_t chunk_stride,
                              uint8_t *scratch_plain_65536,
                              uint8_t *batch_dst) {
     const int32_t stride = chunk_stride > 0 ? chunk_stride : 1;
+    hd_cluster_plan_t local;
+    if (track != NULL) {
+        local = *plan;
+        plan = &local;
+    }
     while (1) {
         int32_t begin = __atomic_fetch_add(next_index_atomic, stride, __ATOMIC_RELAXED);
         if (begin >= cluster_count) break;
@@ -1023,7 +1029,13 @@ void hd_worker_process_batch(const hd_cluster_plan_t *plan,
             if (mask == 0u) continue;
             uint32_t c = start_cluster + (uint32_t)i;
             double r0_c = 0.0, theta0_c = 0.0;
-            hd_spiral_point(plan, (double)c * HD_CHANNEL_BITS_PER_RUB, &r0_c, &theta0_c);
+            if (track != NULL) {
+                r0_c = track[i].r;
+                theta0_c = track[i].theta;
+                local.spiral_b = track[i].b;
+            } else {
+                hd_spiral_point(plan, (double)c * HD_CHANNEL_BITS_PER_RUB, &r0_c, &theta0_c);
+            }
             uint32_t psn = first_layer0_psn + c * HD_SECTORS_PER_CLUSTER;
             if (plan->use_viterbi_trellis) {
                 hd_trellis_design_cluster(plan, c, psn, r0_c, theta0_c, mask,

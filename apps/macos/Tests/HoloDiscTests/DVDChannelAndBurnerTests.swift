@@ -86,4 +86,96 @@ struct DVDChannelAndBurnerTests {
             #expect(transport.bytesWritten == Int64(writer.plan.totalClusters) * Int64(BD.payloadBytesPerCluster))
         }
     }
+
+    /// What a drive answers to MODE SENSE(10) for page 05h: PS set, test write on, everything else FF.
+    private func modeSense(page: Int = 0x32) -> [UInt8] {
+        var b = [UInt8](repeating: 0xFF, count: 10 + page)
+        b.replaceSubrange(0..<8, with: [0, UInt8(8 + page), 0, 0, 0, 0, 0, 0])
+        b[8] = 0x85
+        b[9] = UInt8(page)
+        return b
+    }
+
+    @Test func dvdWriteModeIsOneIncrementalSession() throws {
+        let page = try #require(MMCCDB.dvdIncrementalParameters(modeSense()))
+        #expect(page.count == 60)
+        #expect(Array(page[0..<14]) == [0, 0, 0, 0, 0, 0, 0, 0, 0x05, 0x32, 0x60, 0x25, 0x08, 0x10])
+        #expect(Array(page[18..<22]) == [0, 0, 0, 16])
+        // The drive's own values stay everywhere else.
+        #expect((Array(page[14..<18]) + page[22...]).allSatisfy { $0 == 0xFF })
+
+        #expect(MMCCDB.dvdIncrementalParameters(modeSense(page: 11)) == nil)
+        #expect(MMCCDB.dvdIncrementalParameters(Array(modeSense().prefix(40))) == nil)
+        var other = modeSense()
+        other[8] = 0x2A
+        #expect(MMCCDB.dvdIncrementalParameters(other) == nil)
+    }
+
+    private func isoFile(_ name: String) throws -> (iso: URL, folder: URL) {
+        let folder = try scratchDir(name)
+        let iso = folder.appendingPathComponent("dvd.iso")
+        try Data((0..<(4 * BD.payloadBytesPerCluster)).map { UInt8(truncatingIfNeeded: $0 / 2048 + 1) }).write(to: iso)
+        return (iso, folder)
+    }
+
+    @Test func onlyDVDMinusGetsAWriteModeBeforeSpeedPowerAndWrite10() throws {
+        let (iso, folder) = try isoFile("dvd-mode")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for profile: UInt16 in [0x0011, 0x001B, 0x0041] {
+            // The drive offers WRITE(12) streaming, as the BP71N does.
+            let transport = ScriptedTransport(VirtualBurnerTransport(maxWriteSpeedKBs: 11_080, profile: profile))
+            var sent: [UInt8] = []
+            transport.intercept = { cdb, buffer in
+                if cdb[0] == 0x55, let buffer { sent = Array(buffer) }
+                return nil
+            }
+            let outcome = runBurn(transport, .isoFile(iso), speed: .max)
+            #expect(outcome.last?.stage == .completed)
+            let ops = transport.log.map { $0[0] }.filter { [0x5A, 0x55, 0xB6, 0x54, 0x2A, 0xAA, 0x35, 0x5B, 0x28].contains($0) }
+            var order: [UInt8] = []
+            for op in ops where order.last != op { order.append(op) }
+            let minus = profile == 0x0011
+            #expect(order == (minus ? [0x5A, 0x55] : []) + [0xB6, 0x54, minus ? 0x2A : 0xAA, 0x35, 0x5B]
+                + (profile == 0x0041 ? [] : [0x28]), "\(profile)")
+            #expect(sent.isEmpty != minus)
+            let readbacks = transport.log.filter { $0[0] == 0x28 }.map { MMCCDB.be32($0, 2) }
+            #expect(readbacks == (profile == 0x0041 ? [] : [0, 64, 127]))
+            #expect(outcome.last?.verifiedSectorCount == readbacks.count)
+        }
+    }
+
+    @Test func refusedDVDWriteModeStopsBeforeTheDiscChanges() throws {
+        let (iso, folder) = try isoFile("dvd-mode-refused")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for op: UInt8 in [0x5A, 0x55] {
+            let transport = ScriptedTransport(VirtualBurnerTransport(maxWriteSpeedKBs: 11_080, profile: 0x0011))
+            transport.intercept = { cdb, _ in cdb[0] == op ? .check(0x5, 0x26, 0) : nil }
+            let outcome = runBurn(transport, .isoFile(iso), speed: .max)
+            #expect(outcome.isFailure && outcome.last?.clustersWritten == 0)
+            #expect(transport.count(0xB6) == 0 && transport.count(0x54) == 0)
+            #expect(transport.writes.isEmpty && transport.closes.isEmpty)
+        }
+    }
+
+    @Test func unreadableOrWrongFirstBlockFailsTheDVDBurn() throws {
+        let (iso, folder) = try isoFile("dvd-first-block")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for profile: UInt16 in [0x0011, 0x001B] {
+            for unreadable in [true, false] {
+                let transport = ScriptedTransport(VirtualBurnerTransport(maxWriteSpeedKBs: 11_080, profile: profile))
+                transport.rewrite = { cdb, buffer, result in
+                    guard cdb[0] == 0x28, MMCCDB.be32(cdb, 2) == 0 else { return result }
+                    // The answer of a BP71N for a DVD-R whose first block it could not correct.
+                    if unreadable { return .check(0x3, 0x11, 0x05) }
+                    buffer?[0] ^= 1
+                    return result
+                }
+                let outcome = runBurn(transport, .isoFile(iso), speed: .max)
+                #expect(outcome.isFailure && outcome.last?.verifiedSectorCount == 0)
+                #expect(outcome.last?.requiredSectorCount == 3 && outcome.last?.finalDiscStatus == 2)
+                #expect(outcome.last?.recordingVerdict == .incomplete)
+                #expect(transport.count(0x28) == 1)
+            }
+        }
+    }
 }

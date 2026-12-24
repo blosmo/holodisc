@@ -1,15 +1,16 @@
 import { fittedSpiral, lookupStock, mediaStocks, type SpiralFit } from "./mediaStock";
 import type { TimingResult } from "./discTiming";
+import { SECTOR_TRACK_LENGTH_MM } from "./params";
 
 // One saved record per pack of discs. The same JSON works on macOS, Windows and
 // Linux. A media code names a dye or a stamper family, not a pack: 97:26.66 covers
 // three products whose tracks differ by many turns. So a code only suggests a
 // profile. The person confirms which discs are in the drive.
 
-/** Turn on after one real DVD confirms the drive timing. */
-export const dvdTimingReady: boolean = false;
+/** Turn a disc type on after one real disc confirms its read delay. See docs/DISC_SETUP.md. */
+export const measurementReady: Record<ProfileFormat, boolean> = { cdr700: true, dvdr: true, bdr: true };
 
-export type ProfileFormat = "cdr700" | "dvdr";
+export type ProfileFormat = SpiralFit["format"];
 
 export interface DiscProfile {
   version: 1;
@@ -17,9 +18,9 @@ export interface DiscProfile {
   /** What the person calls the pack. */
   name: string;
   format: ProfileFormat;
-  /** CD-R, CD-RW, DVD-R or DVD+R. */
+  /** CD-R, CD-RW, DVD-R, DVD+R or BD-R. */
   kind: string;
-  /** ATIP or DVD manufacturer code, when the drive reports one. */
+  /** ATIP, DVD or Blu-ray manufacturer code, when the drive reports one. */
   mediaId: string;
   source: "measured" | "library";
   sectors: number;
@@ -40,23 +41,25 @@ export interface DiscProfile {
 const KINDS: Record<ProfileFormat, readonly string[]> = {
   cdr700: ["CD-R", "CD-RW"],
   dvdr: ["DVD-R", "DVD+R", "DVD-RW", "DVD+RW"],
+  bdr: ["BD-R"],
 };
 const NAMES: Record<string, string> = {
   "maxell-cd-r-700": "Maxell CD-R 700 MB",
   tyg03: "Maxell DVD-R 16× (TYG03)",
   cmc1579: "CMC CD-R (CWLHT-1579)",
   cmc1744: "CMC CD-R (CWLHT-1744)",
+  "ime-bx6a031": "Verbatim BD-R (MK-BX6A031)",
 };
-const words: Record<string, string> = { cd: "CD", dvd: "DVD", rw: "RW", r: "R", azo: "AZO", hp: "HP", mrd: "MRD", vpl: "VPL", mcc: "MCC", cmcmag: "CMC MAG" };
+const words: Record<string, string> = { cd: "CD", dvd: "DVD", bd: "BD", mkm: "MKM", ime: "IMe", br3: "BR3", rw: "RW", r: "R", azo: "AZO", hp: "HP", mrd: "MRD", vpl: "VPL", mcc: "MCC", cmcmag: "CMC MAG" };
 const libraryName = (slug: string) => NAMES[slug] ?? slug.split("-")
   .map((word) => words[word] ?? word[0].toUpperCase() + word.slice(1)).join(" ")
-  .replace(/\b(CD|DVD) Plus (RW|R)\b/, "$1+$2").replace(/\b(CD|DVD) (RW|R)\b/, "$1-$2");
+  .replace(/\b(CD|DVD) Plus (RW|R)\b/, "$1+$2").replace(/\b(CD|DVD|BD) (RW|R)\b/, "$1-$2");
 
 /** Published and measured products a person can pick instead of burning a test disc. */
 export const discLibrary: readonly (DiscProfile & { hub: string })[] = Object.entries(mediaStocks)
-  .filter(([, fit]) => fit.format !== "bdr")
+  .filter(([, fit]) => fit.kind !== "BD-RE")
   .map(([slug, fit]) => ({
-    version: 1 as const, id: `library:${slug}`, name: libraryName(slug), format: fit.format as ProfileFormat,
+    version: 1 as const, id: `library:${slug}`, name: libraryName(slug), format: fit.format,
     kind: fit.kind, mediaId: fit.mediaId, hub: fit.hub, source: "library" as const, sectors: fit.sectors,
     innerMm: fit.inner, outerMm: fit.outer, pitch: [...fit.pitch] as [number, number, number],
     twistDeg: 0, plainRing: false, ringsSeen: false,
@@ -66,7 +69,7 @@ export const discLibrary: readonly (DiscProfile & { hub: string })[] = Object.en
 /** Seen on this drive: burns lose the USB link near LBA 117888 while the pattern is written. */
 export const needsPlainRing = (format: ProfileFormat, drive = "") => format === "cdr700" && /BP71N/i.test(drive);
 
-const SECTOR_MM: Record<ProfileFormat, number> = { cdr700: 16, dvdr: 38688 * 0.0001333 };
+const SECTOR_MM: Record<ProfileFormat, number> = { cdr700: 16, dvdr: 38688 * 0.0001333, bdr: SECTOR_TRACK_LENGTH_MM };
 
 /** The geometry every encoder reads. */
 export function profileStock(profile: DiscProfile): SpiralFit {
@@ -81,6 +84,7 @@ export function profileStock(profile: DiscProfile): SpiralFit {
 /** Image options for a burn that uses this profile. */
 export function profileImageOptions(profile: DiscProfile) {
   const stock = profileStock(profile);
+  if (profile.format === "bdr") return { fittedBdStock: stock };
   return profile.format === "cdr700"
     ? { cdCalibration: { stock, encoding: "balanced-v1" as const, ...(profile.plainRing ? { plainRing: true } : {}) } }
     : { dvdStock: stock, dvdEncoding: "balanced-v1" as const };
@@ -99,7 +103,7 @@ export function checkProfile(value: unknown): DiscProfile {
   if (!inRange(p.innerMm, 22, 27)) fail("The inner edge must be between 22 and 27 mm.");
   if (!inRange(p.outerMm, 55, 60)) fail("The outer edge must be between 55 and 60 mm.");
   if (!inRange(p.twistDeg, -45, 45)) fail("Twist must be between −45° and 45°.");
-  const [low, high] = p.format === "cdr700" ? [250000, 420000] : [2200000, 2400000];
+  const [low, high] = { cdr700: [250000, 420000], dvdr: [2200000, 2400000], bdr: [12000000, 12300000] }[p.format];
   if (!Number.isInteger(p.sectors) || !inRange(p.sectors, low, high)) fail("The disc length is out of range.");
   if (!Array.isArray(p.pitch) || p.pitch.length !== 3 || !p.pitch.every((v) => inRange(v, -0.05, 0.05))) fail("The track spacing is out of range.");
   if (typeof p.plainRing !== "boolean" || typeof p.ringsSeen !== "boolean") fail("This is not a HoloDisc disc pack.");
@@ -147,6 +151,32 @@ export function profilesFor(profiles: readonly DiscProfile[], format: ProfileFor
 /** Library products that share the inserted disc's code. More than one is normal. */
 export const libraryFor = (kind: string, mediaId: string) =>
   lookupStock(kind, mediaId).map(({ name }) => discLibrary.find((p) => p.id === `library:${name}`)!);
+
+/**
+ * A drive can report another code for a DVD-R after the burn. One disc gave TYG03 before it was
+ * loaded again and CMC MAG. AM3 after, with the same track. See docs/STOCK_CALIBRATION.md.
+ */
+const codeChanges = (kind: string) => kind === "DVD-R" || kind === "DVD-RW";
+
+/** The code to save with a measured disc. An empty code lets the type of disc decide. */
+export const packCode = (kind: string, finishedCode?: string | null, blankCode?: string | null) =>
+  (codeChanges(kind) ? blankCode : finishedCode) ?? "";
+
+/** How far two tracks turn away from each other. A constant turn does not count. */
+function trackGapDeg(a: SpiralFit, b: SpiralFit) {
+  const [x, y] = [fittedSpiral(a, 4096), fittedSpiral(b, 4096)], end = Math.min(a.sectors, b.sectors) * 0.93;
+  const gaps = Array.from({ length: 41 }, (_, i) => x.locateSector((end * i) / 40).thetaRad - y.locateSector((end * i) / 40).thetaRad);
+  return ((Math.max(...gaps) - Math.min(...gaps)) * 180) / Math.PI;
+}
+
+/**
+ * The product to name a measured pack after: the only one with the same track. The code cannot
+ * tell. A CMCMAG BA5 disc missed the one library product with that code by 47°.
+ */
+export function measuredProduct(profile: DiscProfile) {
+  const same = discLibrary.filter((p) => p.kind === profile.kind && trackGapDeg(profileStock(p), profileStock(profile)) <= 30);
+  return same.length === 1 ? same[0] : undefined;
+}
 
 /** Rings alone. They look the same with any track geometry, so they test contrast only. */
 export const setupRings = [[28, 31], [36, 39], [44, 47], [52, 55]] as const;

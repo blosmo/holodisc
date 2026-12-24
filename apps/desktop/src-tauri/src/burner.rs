@@ -10,7 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::mmc::{
-    cd_mode1_parameters, close_track_session, current_profile, detected_format_for_profile, get_configuration,
+    cd_mode1_parameters, close_track_session, current_profile, detected_format_for_profile, dvd_r_parameters, get_configuration,
     get_performance_write_speeds, has_real_time_streaming_feature, inquiry, is_bdr_srm_profile,
     is_cd_profile, is_dvdr_profile, mode_select_write_parameters, mode_sense_write_parameters, parse_atip, parse_bd_disc_media_id,
     parse_bd_polarity, BdPolarity, parse_disc_information, parse_format_capacities,
@@ -20,7 +20,7 @@ use crate::mmc::{
     start_stop_unit, synchronize_cache, test_unit_ready, write10, write12, BurnSpeed,
     CloseFunction, DiscFormat, FormatCapacity, Opcode, SenseCode, TrackInformation, BD_ONE_X_KBS,
     BYTES_PER_SECTOR, CD_ONE_X_KBS, DVD_ONE_X_KBS, FEATURE_REAL_TIME_STREAMING,
-    PAYLOAD_BYTES_PER_CLUSTER, PROFILE_DVD_PLUS_R, SECTORS_PER_CLUSTER,
+    PAYLOAD_BYTES_PER_CLUSTER, PROFILE_DVD_PLUS_R, PROFILE_DVD_R_SEQ, SECTORS_PER_CLUSTER,
 };
 use crate::transport::{MmcTransport, ScsiResult, TransferDirection};
 
@@ -1025,13 +1025,18 @@ impl<'a> BurnSession<'a> {
                 .unwrap_or_else(|| "The disc is not ready for burning.".to_string()));
         }
 
-        if format == DiscFormat::Cdr700 {
+        let write_page: Option<fn(&[u8]) -> Option<Vec<u8>>> = match probe.profile {
+            PROFILE_DVD_R_SEQ => Some(dvd_r_parameters),
+            _ if format == DiscFormat::Cdr700 => Some(cd_mode1_parameters),
+            _ => None,
+        };
+        if let Some(write_page) = write_page {
             let mut response = [0; 64];
             let sense = self.exec_retry(
                 &mode_sense_write_parameters(64), TransferDirection::Read, Some(&mut response), 10_000,
             )?;
-            let mut parameters = cd_mode1_parameters(&response[..sense.bytes_transferred.min(response.len())])
-                .ok_or("Drive did not return the CD Write Parameters page")?;
+            let mut parameters = write_page(&response[..sense.bytes_transferred.min(response.len())])
+                .ok_or("Drive did not return the Write Parameters page")?;
             let select = self.exec_retry(
                 &mode_select_write_parameters(parameters.len() as u16),
                 TransferDirection::Write, Some(&mut parameters), 10_000,
@@ -1529,7 +1534,7 @@ fn estimate_radius_mm(clusters: u64, format: DiscFormat) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mmc::{PROFILE_BD_R_SRM, PROFILE_DVD_PLUS_R, PROFILE_DVD_R_SEQ};
+    use crate::mmc::PROFILE_BD_R_SRM;
     use crate::transport::VirtualBurnerTransport;
     use std::io::Cursor;
 
@@ -1985,9 +1990,11 @@ mod tests {
             }
         }
 
-        for (opcode, message) in [(0x5a, "Write Parameters page"), (0x55, "MODE SELECT(10) short transfer")] {
+        for (profile, opcode, message) in [crate::mmc::PROFILE_CD_R, PROFILE_DVD_R_SEQ].into_iter().flat_map(|profile| [
+            (profile, 0x5a, "Write Parameters page"), (profile, 0x55, "MODE SELECT(10) short transfer"),
+        ]) {
             let mut transport = ShortModeTransfer {
-                inner: VirtualBurnerTransport::new(crate::mmc::PROFILE_CD_R),
+                inner: VirtualBurnerTransport::new(profile),
                 short_opcode: opcode,
             };
             let error = BurnSession::new(&mut transport).burn_iso_reader(
@@ -2241,6 +2248,12 @@ mod tests {
                 transport.bytes_written,
                 (16 * PAYLOAD_BYTES_PER_CLUSTER) as u64
             );
+            // Only a DVD-R uses the write page, and it must come before the first write.
+            let ops: Vec<_> = transport.recorded_log().iter().map(|cmd| cmd[0]).collect();
+            let mode = ops.iter().position(|&op| op == Opcode::ModeSelect10 as u8);
+            let write = ops.iter().position(|&op| op == Opcode::Write10 as u8);
+            assert_eq!(mode.is_some(), profile == PROFILE_DVD_R_SEQ);
+            assert!(mode < write);
         }
     }
 

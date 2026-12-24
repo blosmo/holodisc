@@ -265,12 +265,12 @@ final class StudioModel {
     #else
     private static let discProfilesKey = "DiscProfiles.v1"
     #endif
-    /// The person's own packs of CDs and DVDs.
+    /// The person's own packs of discs.
     private(set) var discProfiles = DiscProfileStore()
 
     /// The profile a burn or an ISO file of this format uses now. Nil keeps the old geometry.
     func discProfile(for format: DiscFormat) -> DiscProfile? {
-        DiscProfile.Format(format).flatMap { discProfiles.active(for: $0, probe: insertedDisc) }
+        discProfiles.active(for: DiscProfile.Format(format), probe: insertedDisc)
     }
 
     /// The simulated drives hold any disc, so they never rule out a profile.
@@ -313,6 +313,7 @@ final class StudioModel {
         if simulatesAfterSetup, !selectedDrive.isVirtual {
             // The measured disc can still be on its way out. `selectDrive` would wait for that.
             driveScan += 1
+            driveSelection.settle()
             selectedDrive = .virtualDrive(for: printFormatOverride ?? project.discFormat)
             probeSelectedDrive()
         }
@@ -551,6 +552,7 @@ final class StudioModel {
     var drives: [OpticalDrive] = [.virtualDryRun]
     var selectedDrive: OpticalDrive = .virtualDryRun
     @ObservationIgnored private var hasDriveSelection = false
+    @ObservationIgnored private var driveSelection = DriveSelection()
     @ObservationIgnored private var driveScan = 0
     var driveProbe: DiscProbe?
     private(set) var burnedCalibration: DriveCalibration?
@@ -1666,7 +1668,7 @@ final class StudioModel {
     /// After disc setup, a design that nobody has touched takes the disc type of the new pack.
     func useDiscType(of profile: DiscProfile) {
         guard session.isUntouched, !canUndo, project.discFormat != profile.format.discFormat else { return }
-        setMediaPreset(profile.format == .cd ? .cdR700 : .dvdR47)
+        setMediaPreset(profile.format.blankPreset)
     }
 
     /// Update and persist per-spindle spiral straightness calibration for the active media preset.
@@ -3007,11 +3009,14 @@ final class StudioModel {
     private func applyDrives(_ found: [OpticalDrive], forceProbe: Bool) {
         guard !isBurnActive, !isEjecting else { return }
         let changed = Self.signature(found) != Self.signature(drives)
-        drives = found
         let previous = selectedDrive
-        selectedDrive = Self.simulatesCD ? .virtualCDDryRun
-            : .selection(in: found, previous: hasDriveSelection ? previous : nil, format: printFormatOverride ?? project.discFormat)
+        let next = driveSelection.update(hasDriveSelection ? previous : nil, found: found, known: drives,
+                                         format: printFormatOverride ?? project.discFormat)
+        drives = found
+        selectedDrive = Self.simulatesCD ? .virtualCDDryRun : next.drive
         hasDriveSelection = true
+        // The disc can be another one after a drop, so a person must turn Auto on again.
+        if next.dropped { autoPrint = false }
         // Disc setup waits for a new disc to settle. Start counting as soon as it appears.
         burner.noticed(selectedDrive)
         if autoPrint, !canAutoPrint { autoPrint = false }
@@ -3046,6 +3051,7 @@ final class StudioModel {
         invalidatePrintCheck()
         driveScan += 1
         hasDriveSelection = true
+        driveSelection.settle()
         selectedDrive = drive.isVirtual ? .virtualDrive(for: printFormatOverride ?? project.discFormat) : drive
         if autoPrint, !canAutoPrint { autoPrint = false }
         probeSelectedDrive()
@@ -3075,6 +3081,7 @@ final class StudioModel {
             }
         }
         invalidatePrintCheck()
+        driveSelection.settle()
         queue.used(drive, probe: driveProbe)
         burnedSpeed = speed
         let selectedDisc = drive.isVirtual ? nil : driveProbe?.selection
@@ -3181,6 +3188,7 @@ final class StudioModel {
         let drive = selectedDrive
         let speed = burnSpeed
         invalidatePrintCheck()
+        driveSelection.settle()
         queue.used(drive, probe: driveProbe)
         burnedSpeed = speed
         burnedDriveTest = image

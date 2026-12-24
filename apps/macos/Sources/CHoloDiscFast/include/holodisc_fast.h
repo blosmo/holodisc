@@ -132,14 +132,23 @@ bd_plan_stats_t hd_trellis_design_cluster(const hd_cluster_plan_t *plan,
                                           uint8_t *scratch_user_65536,
                                           uint8_t *dst_65536);
 
+/// Where one cluster starts on a measured track, and the local radius change per radian there.
+typedef struct {
+    double r;
+    double theta;
+    double b;
+} hd_track_point_t;
+
 /// Work-stealing worker entry point for a batch of clusters.
 /// Multiple threads call this concurrently with a shared `next_index_atomic`
 /// (initialized to 0) and per-worker 64 KiB `scratch_plain_65536`.
+/// `track` holds one point per cluster of the batch. NULL uses the plan's own constant-pitch spiral.
 void hd_worker_process_batch(const hd_cluster_plan_t *plan,
                              uint32_t start_cluster,
                              int32_t cluster_count,
                              uint32_t first_layer0_psn,
                              const uint32_t *holo_sector_masks,
+                             const hd_track_point_t *track,
                              int32_t *next_index_atomic,
                              int32_t chunk_stride,
                              uint8_t *scratch_plain_65536,

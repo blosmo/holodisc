@@ -131,7 +131,7 @@ extension FittedSpiral {
 }
 
 extension DiscProject {
-    private func geometry(_ profile: DiscProfile?) -> (cd: CD.Calibration, dvd: FittedSpiral?) {
+    private func geometry(_ profile: DiscProfile?) -> (cd: CD.Calibration, track: FittedSpiral?) {
         guard let profile, profile.format.discFormat == discFormat, let spiral = try? FittedSpiral.cached(profile.fit) else {
             return (CD.nominalCalibration, nil)
         }
@@ -147,13 +147,13 @@ extension DiscProject {
 
     /// The size a burn has on the person's own disc.
     public func discClusters(activeOuterRadiusMm: Double? = nil, discProfile: DiscProfile?) -> Int {
-        let track = geometry(discProfile)
-        return discClusters(activeOuterRadiusMm: activeOuterRadiusMm, cdCalibration: track.cd, dvdSpiral: track.dvd)
+        let geometry = geometry(discProfile)
+        return discClusters(activeOuterRadiusMm: activeOuterRadiusMm, cdCalibration: geometry.cd, trackSpiral: geometry.track)
     }
 
     public func radialMap(activeOuterRadiusMm: Double? = nil, discProfile: DiscProfile?) -> DiscRadialMap {
-        let track = geometry(discProfile)
-        return radialMap(activeOuterRadiusMm: activeOuterRadiusMm, cdCalibration: track.cd, dvdSpiral: track.dvd,
+        let geometry = geometry(discProfile)
+        return radialMap(activeOuterRadiusMm: activeOuterRadiusMm, cdCalibration: geometry.cd, trackSpiral: geometry.track,
                          exactRadii: drawsTrueSize(discProfile))
     }
 }
