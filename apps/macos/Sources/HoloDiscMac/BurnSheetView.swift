@@ -43,9 +43,29 @@ struct BurnSheetView: View {
     /// The person's pack of discs that the next burn uses.
     private var discProfile: DiscProfile? { sessionActive ? nil : model.discProfile(for: burnFormat) }
 
+    /// A Blu-ray without a built-in track, and nobody chose a track or a pack for it.
+    private var unknownDisc: Bool {
+        !sessionActive && !drive.isVirtual && burnFormat == .bdr25 && !usesCalibration
+            && model.driveProbe?.needsPack(preset: draft.mediaPreset, pack: discProfile) == true
+    }
+    /// What the person wants to do with an unknown disc. Nothing starts before they answer.
+    private enum UnknownDiscRequest { case burn, queue }
+    @State private var unknownDiscRequest: UnknownDiscRequest?
+    private var asking: UnknownDiscRequest? { unknownDisc ? unknownDiscRequest : nil }
+
     private var canStartBurn: Bool {
         guard !model.isProbingDrive, !model.isEjecting, let probe = model.driveProbe, probe.ready else { return false }
         return draft.discFormat == probe.detectedDiscFormat
+    }
+
+    private var canBurn: Bool { canStartBurn && preflightIssue == nil }
+    private var canAddToQueue: Bool { model.canEnqueuePrint && activeTrial == nil }
+
+    private func addToQueue(anyway: Bool = false) {
+        coerceUnavailableBurnSpeed()
+        model.enqueuePrint(settings: settings, useCalibration: manualKey == nil || manualKey != calibrationKey,
+                           acceptsUnknownDisc: anyway)
+        dismiss()
     }
 
     @State private var showFullParallax = false
@@ -140,6 +160,8 @@ struct BurnSheetView: View {
         .sheet(item: model.discSetup(in: .burnSheet)) { DiscSetupSheet(setup: $0) }
         .onChange(of: calibrationKey) { _, _ in trial = nil }
         .onChange(of: draft.mediaPreset) { _, _ in trial = nil }
+        .onChange(of: unknownDisc) { _, _ in unknownDiscRequest = nil }
+        .onChange(of: model.driveProbe?.mediaID) { _, _ in unknownDiscRequest = nil }
         .onChange(of: sessionActive) { _, active in
             if active {
                 copiedDetails = false
@@ -477,7 +499,12 @@ struct BurnSheetView: View {
                     .foregroundStyle(Theme.warn)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if !usesCalibration, let warning = probe.opticalWarning {
+            if model.showingDriveCalibration, probe.hasNoBuiltInTrack {
+                // The five-ring guide offers a pack instead.
+                EmptyView()
+            } else if unknownDisc {
+                NativeBanner(text: DiscSetupCopy.unknownDiscBurn, symbol: "exclamationmark.triangle.fill", tone: .warn)
+            } else if !usesCalibration, let warning = probe.opticalWarning {
                 NativeBanner(text: warning, symbol: "exclamationmark.triangle.fill", tone: .warn)
             }
             if !usesCalibration, let detected = probe.detectedMediaPreset, detected != draft.mediaPreset {
@@ -1178,12 +1205,18 @@ struct BurnSheetView: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Spacer(minLength: 8)
-                Button("Add to Queue") {
-                    coerceUnavailableBurnSpeed()
-                    model.enqueuePrint(settings: settings, useCalibration: manualKey == nil || manualKey != calibrationKey)
-                    dismiss()
+                if let asking {
+                    Button(asking == .queue ? DiscSetupCopy.queueAnyway : DiscSetupCopy.burnAnyway) { [expectedDrive = drive] in
+                        unknownDiscRequest = nil
+                        if asking == .queue { addToQueue(anyway: true) } else { startBurnAtEffectiveSpeed(expectedDrive: expectedDrive) }
+                    }
+                    .disabled(asking == .queue ? !canAddToQueue : !canBurn)
+                } else {
+                    Button("Add to Queue") {
+                        if unknownDisc { unknownDiscRequest = .queue } else { addToQueue() }
+                    }
+                    .disabled(!canAddToQueue)
                 }
-                .disabled(!model.canEnqueuePrint || activeTrial != nil)
             } else if burning {
                 CancelBurnButton(isVirtual: drive.isVirtual, isCancelling: model.burnCancelling) { model.cancelBurn() }
                     .disabled(!model.canCancelBurn)
@@ -1233,8 +1266,17 @@ struct BurnSheetView: View {
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
                 .keyboardShortcut(.cancelAction)
+            } else if asking != nil {
+                Button { model.openDiscSetup(from: .burnSheet) } label: {
+                    Label(DiscSetupCopy.setUpPack, systemImage: "opticaldisc")
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.accent)
+                .keyboardShortcut(.defaultAction)
             } else {
-                Button { [expectedDrive = drive] in startBurnAtEffectiveSpeed(expectedDrive: expectedDrive) } label: {
+                Button { [expectedDrive = drive] in
+                    if unknownDisc { unknownDiscRequest = .burn } else { startBurnAtEffectiveSpeed(expectedDrive: expectedDrive) }
+                } label: {
                     let tileTag = (draft.tileGrid?.isActive == true)
                         ? " Tile \(TileWall.label(col: draft.tileGrid!.activeCol, row: draft.tileGrid!.activeRow))"
                         : ""
@@ -1243,7 +1285,7 @@ struct BurnSheetView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(Theme.accent)
-                .disabled(!canStartBurn || preflightIssue != nil)
+                .disabled(!canBurn)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -1336,11 +1378,13 @@ private extension BurnSheetView {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
                         if preparation == nil && (showingTest || pendingFit != nil || activeTrial != nil) {
-                            Text(showingTest ? "Prepare the five-ring test" : "Review the correction")
-                                .font(.headline)
-                            Text(showingTest
-                                 ? "Select your burner, insert a blank 25 GB HTL BD-R and choose a fixed speed."
-                                 : "Use the same drive, disc stock and speed as the test.")
+                            if !(showingTest && noTestFits) {
+                                Text(showingTest ? "Prepare the five-ring test" : "Review the correction")
+                                    .font(.headline)
+                                Text(showingTest
+                                     ? "Select your burner, insert a blank 25 GB HTL BD-R and choose a fixed speed."
+                                     : "Use the same drive, disc stock and speed as the test.")
+                            }
                             Group {
                                 drivePickerRow
                                 if !drive.isVirtual { readinessBanner }
@@ -1355,7 +1399,7 @@ private extension BurnSheetView {
                 }
                 Divider()
                 if showingTest && preparation == nil {
-                    prepareTestAction
+                    Group { if noTestFits { setUpPackAction } else { prepareTestAction } }
                         .padding(.horizontal, 20)
                         .padding(.top, 14)
                 }
@@ -1474,6 +1518,25 @@ private extension BurnSheetView {
         }
     }
 
+    /// The five-ring test needs a built-in track, and this disc has none.
+    private var noTestFits: Bool { !drive.isVirtual && !model.isProbingDrive && model.driveProbe?.hasNoBuiltInTrack == true }
+
+    private var setUpPackAction: some View {
+        VStack(spacing: 8) {
+            Text(DiscSetupCopy.unknownDisc)
+                .font(.headline)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            Button { model.openDiscSetup(from: .burnSheet) } label: {
+                Label(DiscSetupCopy.setUpPack, systemImage: "opticaldisc")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 34)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+    }
+
     private var prepareTestAction: some View {
         let key = trialKey
         let stock = key.flatMap { BluRayMediaPreset.matching(mediaID: $0.mediaID) }
@@ -1511,7 +1574,7 @@ private extension BurnSheetView {
             }
             Text("Preparing the five-ring test. Your disc is untouched.")
         } else if let key = trialKey {
-            Text("After the burn, tilt the disc under one white LED. Look for five groups of spokes.")
+            if !noTestFits { Text("After the burn, tilt the disc under one white LED. Look for five groups of spokes.") }
             QuietDisclosure("Advanced") {
                 VStack(alignment: .leading, spacing: 8) {
                     Button("Choose test ISO…") { chooseDriveTest(key) }

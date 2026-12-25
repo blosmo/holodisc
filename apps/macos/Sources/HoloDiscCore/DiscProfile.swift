@@ -176,6 +176,16 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
                   inner: innerMm, outer: outerMm, pitch: pitch, correctionDegPerMm: twistDeg / (outerMm - innerMm))
     }
 
+    /// The track of a pack, for a burn report. Its name is the person's own text, so it stays out.
+    /// The same line as `packReport` in `desktop/src/lib/burnHistory.ts`.
+    var reportLine: String {
+        var parts = ["Pack: " + (source == .measured ? "measured" : "from the list"),
+                     String(format: "%.4f to %.4f mm", innerMm, outerMm)]
+        if twistDeg != 0 { parts.append("Twist \(twistDeg.formatted(.number.precision(.fractionLength(0...6)).grouping(.never).locale(Locale(identifier: "en_US_POSIX"))))°") }
+        if let readAhead { parts.append("Drive delay \(readAhead)") }
+        return parts.joined(separator: " · ")
+    }
+
     public static let maxReadAhead = 3
 
     /// Corrects a pack from a drive that answers some data blocks late. Timing cannot show this delay.

@@ -367,6 +367,13 @@ final class StudioModel {
         return head.automaticPauseReason(driveProbe, currentCalibration: savedDriveCalibration)
     }
 
+    /// Shown after a first Print Next for a disc without a built-in track.
+    var unknownDiscQuestion: String? {
+        guard let driveProbe, printQueue.first?.matches(selectedDrive) == true, discProfile(for: .bdr25) == nil,
+              queue.asksAboutUnknownDisc(driveProbe) else { return nil }
+        return DiscSetupCopy.unknownDiscQueue
+    }
+
     var printQueueStatus: String {
         guard let head = printQueue.first else { return "Queue empty" }
         guard head.prepared else { return "Preparing files" }
@@ -378,6 +385,7 @@ final class StudioModel {
             return "Insert a blank disc"
         }
         guard head.accepts(driveProbe) else { return "Check write speed" }
+        if let unknownDiscQuestion { return unknownDiscQuestion }
         if automaticPauseReason != nil { return "Auto paused" }
         if autoPrint, queue.waitingForReplacement(selectedDrive, probe: driveProbe) { return "Insert another blank disc" }
         return "Ready"
@@ -400,14 +408,16 @@ final class StudioModel {
         checkpoint()
     }
 
-    func enqueuePrint(settings: PrintSettings = PrintSettings(), useCalibration: Bool = true) {
+    func enqueuePrint(settings: PrintSettings = PrintSettings(), useCalibration: Bool = true,
+                      acceptsUnknownDisc: Bool = false) {
         guard canEnqueuePrint else { return }
         do {
             let design = settings.applying(to: project)
             let item = try PrintQueueItem(project: design, document: documentToken, drive: selectedDrive,
                                           speed: writeSpeed(for: design.discFormat), eject: autoEjectAfterBurn,
                                           calibrationData: useCalibration ? savedDriveCalibration : nil,
-                                          discProfile: discProfile(for: design.discFormat))
+                                          discProfile: discProfile(for: design.discFormat),
+                                          acceptsUnknownDisc: acceptsUnknownDisc)
             queue.append(item)
             prepareQueuedFiles()
         } catch { fail(error) }
@@ -537,6 +547,7 @@ final class StudioModel {
                     self.driveProbeError = nil
                     guard auto || probe.selection == expected else { return }
                 }
+                if !auto, !target.isVirtual, let pack = self.discProfile(for: head.format) { self.queue.adopt(pack, probe: probe) }
                 let profiles = auto ? self.savedDriveCalibration : nil
                 guard let job = self.queue.reserve(head.id, drive: target, probe: probe, auto: auto,
                                                    currentCalibration: profiles) else { return }
@@ -666,7 +677,8 @@ final class StudioModel {
     var connectedProbe: DiscProbe? {
         monitoringConnectedDrive ? driveProbe : nil
     }
-    let burner = OpticalBurner()
+    let burner = StudioModel.simulatesUnknownDisc
+        ? OpticalBurner.simulated(StudioModel.unknownDiscDrive, mediaID: "VERBAT IMe") : OpticalBurner()
     @ObservationIgnored private nonisolated(unsafe) var driveMonitor: Task<Void, Never>?
     @ObservationIgnored private nonisolated(unsafe) var probeTask: Task<Void, Never>?
     /// Largest cleanly separated frame count per light (computed once in the background).
@@ -2971,7 +2983,15 @@ final class StudioModel {
         return simulatesCD || env["HOLODISC_E2E_FLOW"] == "1" || env["HOLODISC_VERIFY_LIVE_ACTIVITY"] == "1"
             || CommandLine.arguments.contains("--snapshot-qa")
             || CommandLine.arguments.contains("--snapshot-disc-setup")
-            || CommandLine.arguments.contains("--snapshot-home")
+            || CommandLine.arguments.contains("--snapshot-home") || simulatesUnknownDisc
+    }()
+
+    /// `--snapshot-unknown-disc` acts like a USB burner with a Blu-ray that has no built-in track.
+    nonisolated static let simulatesUnknownDisc = CommandLine.arguments.contains("--snapshot-unknown-disc")
+    nonisolated static let unknownDiscDrive: OpticalDrive = {
+        var drive = OpticalDrive.virtualDryRun
+        (drive.id, drive.vendor, drive.product, drive.isVirtual) = (42, "HOLODISC", "BD-R Simulator", false)
+        return drive
     }()
 
     /// `HOLODISC_SIMULATED_CD=1` acts like one attached drive with a blank CD, for a recording of the
@@ -2980,6 +3000,7 @@ final class StudioModel {
 
     private nonisolated static func discoverDrives() -> [OpticalDrive] {
         if simulatesCD { return [.virtualCDDryRun] }
+        if simulatesUnknownDisc { return [unknownDiscDrive, .virtualDryRun] }
         if usesVirtualDrivesOnly {
             return [.virtualCDDryRun, .virtualDVDDryRun, .virtualDryRun]
         }

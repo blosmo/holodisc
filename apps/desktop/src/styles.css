@@ -990,6 +990,7 @@ textarea {
 
 .overflow-popover-left {
   left: 0;
+  width: max-content;
   min-width: 204px;
   transform-origin: top left;
 }
@@ -3097,6 +3098,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 :root[data-platform="windows"] .btn-primary:hover:not(:disabled) {
+  background: var(--accent-strong);
+  border-color: transparent;
   filter: brightness(1.06);
 }
 

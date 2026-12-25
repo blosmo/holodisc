@@ -1,3 +1,4 @@
+import { matchMediaId } from "@holodisc/optical/bdStock";
 import { measureSpiral, TimingError, type TimingReply, type TimingResult } from "@holodisc/optical/discTiming";
 import { discLibrary, measurementReady, needsPlainRing, setupRingField, type ProfileFormat } from "@holodisc/optical/discProfiles";
 import type { ComposedStudioField } from "./studioEngine";
@@ -100,6 +101,13 @@ export function setupProblem(error: unknown): { text: string; useList: boolean }
   return { text: error instanceof Error ? error.message : String(error), useList: false };
 }
 
+/**
+ * A blank Blu-ray that no built-in track fits. With the wrong track a picture wraps around the hub many times
+ * and turns into rings. A track the person picked in Media Stock counts as their answer.
+ */
+export const unknownBluray = (probe: Pick<DiscProbe, "ready" | "profile" | "mediaId" | "bdPolarity"> | null, mediaPreset: string) =>
+  !!probe?.ready && probe.profile === 0x41 && probe.bdPolarity !== "lth" && mediaPreset === "cmcmagBA5" && !matchMediaId(probe.mediaId ?? "");
+
 /** The disc types of the product list, for its filter. */
 export const discTypes: { format: ProfileFormat; name: string }[] = [
   { format: "cdr700", name: "CD" }, { format: "dvdr", name: "DVD" }, { format: "bdr", name: "Blu-ray" },
@@ -195,6 +203,12 @@ export const setupCopy = {
   tooShort: "This disc is only partly filled, so HoloDisc can't measure it. Use a full disc from the same pack, or put in a blank one to burn a test disc.",
   setUpFirst: "Set up this pack first",
   setUpFirstText: "Without it, your picture can come out twisted.",
+  setUp: "Set up a pack",
+  unknownDisc: "HoloDisc doesn't know this disc. Set up a pack so it can measure one.",
+  unknownDiscBurn: "HoloDisc doesn't know this disc. Without a pack, your picture will probably come out as thin rings.",
+  unknownDiscQueue: "HoloDisc doesn't know this disc. Set up a pack, or choose Print Next again to burn anyway.",
+  burnAnyway: "Burn anyway",
+  queueAnyway: "Add anyway",
   adjust: "Adjust",
   readAhead: "Drive delay",
   readAheadText: "Is the whole picture swirled around the hub? Choose 1 block and burn again.",

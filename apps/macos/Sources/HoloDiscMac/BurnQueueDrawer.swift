@@ -6,7 +6,9 @@ import SwiftUI
 /// Keeps the next print and its cancellation control visible while editing.
 struct BurnQueueDrawer: View {
     @Bindable var model: StudioModel
-    @State private var expanded = false
+    /// Picture runs open the panel. Set it before the queue appears.
+    static var startsExpanded = false
+    @State private var expanded = startsExpanded
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -179,10 +181,13 @@ struct BurnQueueDrawer: View {
             return [count, progress].compactMap { $0 }.joined(separator: " · ")
         }
         if let seconds = model.printCountdown { return "Prints in \(seconds) s · \(count)" }
-        if model.automaticPauseReason != nil { return count + " · Auto paused" }
+        if model.unknownDiscQuestion == nil, model.automaticPauseReason != nil { return count + " · Auto paused" }
         if expanded { return count }
         return count + " · " + (model.autoPrint ? "Auto on" : "Auto off") + " · " + model.printQueueStatus
     }
+
+    /// Too long for the short status next to Auto.
+    private var notice: String? { model.unknownDiscQuestion ?? model.automaticPauseReason }
 
     private var queuePanel: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -194,14 +199,14 @@ struct BurnQueueDrawer: View {
                         .help("Print the next design 10 seconds after a compatible blank disc is detected.")
                         .fixedSize()
                     Spacer(minLength: 4)
-                    if model.printCountdown == nil && !isActive && model.automaticPauseReason == nil {
+                    if model.printCountdown == nil && !isActive && notice == nil {
                         Text(model.printQueueStatus)
                             .foregroundStyle(.secondary)
                             .lineLimit(2)
                     }
                 }
-                if !isActive, let reason = model.automaticPauseReason {
-                    Text(reason)
+                if !isActive, let notice {
+                    Text(notice)
                         .font(.caption)
                         .foregroundStyle(Theme.warn)
                         .fixedSize(horizontal: false, vertical: true)

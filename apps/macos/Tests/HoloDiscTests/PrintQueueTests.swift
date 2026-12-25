@@ -54,6 +54,10 @@ struct PrintQueueTests {
             #expect(queue.reserve(first.id, drive: drive, probe: probe, auto: true) == nil)
             queue.observe(drive, probe: probe)
             #expect(queue.seconds == nil && first.automaticPauseReason(probe) != nil)
+            // A disc without a built-in track asks once first.
+            if probe.detectedMediaPreset == nil {
+                #expect(queue.reserve(first.id, drive: drive, probe: probe, auto: false) == nil)
+            }
             #expect(queue.reserve(first.id, drive: drive, probe: probe, auto: false)?.id == first.id)
         }
 
@@ -182,6 +186,91 @@ struct PrintQueueTests {
         #expect(earlier.details.contains("Trim:") && !earlier.details.contains("Failed during:"))
         #expect(BurnHistory.Feedback.curved.guidance(for: .bdr25).contains("Drive Calibration"))
         #expect(BurnHistory(data: Data([1, 2])).entries.isEmpty)
+    }
+
+    @Test func printNextAsksOnceForAnUnknownBluray() throws {
+        var unknown = blank, other = blank
+        unknown.mediaID = "VERBAT IMe"
+        other.mediaID = "UNKNOWN XYZ"
+        func item(_ project: DiscProject? = nil, pack: DiscProfile? = nil, anyway: Bool = false) throws -> PrintQueueItem {
+            try PrintQueueItem(project: project ?? .starter(), document: 7, drive: drive, speed: .x2, eject: false,
+                               calibrationData: nil, discProfile: pack, acceptsUnknownDisc: anyway)
+        }
+        func queue(_ items: PrintQueueItem...) -> PrintQueue {
+            var queue = PrintQueue()
+            items.forEach { queue.append($0) }
+            return queue
+        }
+        let first = try item(), second = try item()
+        var jobs = queue(first, second)
+        #expect(!jobs.asksAboutUnknownDisc(unknown))
+        #expect(jobs.reserve(first.id, drive: drive, probe: unknown, auto: false) == nil, "The first click only asks")
+        #expect(jobs.active == nil && jobs.items.count == 2 && jobs.asksAboutUnknownDisc(unknown))
+        #expect(!jobs.waitingForReplacement(drive, probe: unknown), "The disc is still unused")
+        jobs.resetCountdown()
+        #expect(jobs.reserve(first.id, drive: drive, probe: other, auto: false) == nil, "Another unknown disc is a new question")
+        #expect(jobs.reserve(first.id, drive: drive, probe: unknown, auto: false) == nil)
+        let burned = jobs.reserve(first.id, drive: drive, probe: unknown, auto: false)
+        #expect(burned?.id == first.id, "The second click burns")
+        jobs.finish(completed: true)
+        #expect(jobs.reserve(second.id, drive: drive, probe: unknown, auto: false) == nil, "The next job asks for itself")
+
+        // Nothing to ask: "Add anyway", a chosen track, a pack, or a disc with a built-in track.
+        let anyway = try item(anyway: true)
+        var chosen = DiscProject.starter()
+        chosen.mediaPreset = .verbatIMeBX6A031
+        let track = try item(chosen)
+        for ready in [anyway, track] {
+            var jobs = queue(ready)
+            #expect(jobs.reserve(ready.id, drive: drive, probe: unknown, auto: false)?.id == ready.id)
+        }
+        var known = queue(first)
+        #expect(known.reserve(first.id, drive: drive, probe: blank, auto: false)?.id == first.id)
+
+        // The question offers setup, so a pack made after it goes to the waiting job.
+        var pack = try #require(DiscProfile.library.first { $0.id == "library:ime-bx6a031" })
+        pack.mediaId = "VERBAT IMe"
+        var later = queue(first)
+        #expect(later.reserve(first.id, drive: drive, probe: unknown, auto: false) == nil)
+        later.adopt(pack, probe: unknown)
+        #expect(!later.asksAboutUnknownDisc(unknown))
+        #expect(later.reserve(first.id, drive: drive, probe: unknown, auto: false)?.item.discProfile == pack)
+        // A job that has its answer keeps it.
+        var answered = queue(anyway)
+        answered.adopt(pack, probe: unknown)
+        #expect(answered.items.first?.discProfile == nil)
+    }
+
+    /// The Mac side of the pack test in `burnHistory.test.ts`.
+    @Test func reportsNameTheTrackTheBurnUsedAndNeverThePackName() throws {
+        var progress = BurnProgress(stage: .completed, clustersWritten: 64, totalClusters: 64, throughputMBs: 8.3, radiusMm: 25)
+        progress.writingProbe = blank
+        func details(_ pack: DiscProfile?) throws -> (receipt: String, sent: String) {
+            var project = DiscProject.starter()
+            project.mediaPreset = .cmcmagBA5
+            var history = BurnHistory()
+            let writer = try pack.map { try HybridISOWriter(project: project, field: .blank(), discProfile: $0) }
+                ?? HybridISOWriter(project: project, field: .blank())
+            history.record(progress, source: .writer(writer), drive: drive, speed: .x2, version: "test")
+            let entry = try #require(history.entries.first)
+            return (entry.report, BurnReportDraft(entry: entry).details)
+        }
+        let plain = try details(nil)
+        #expect(plain.receipt.contains("Stock: cmcmagBA5 · Trim: ") && plain.receipt.contains("\nPack: none\n"))
+        #expect(plain.sent.contains("\nPack: none\n"))
+
+        var pack = try #require(DiscProfile.library.first { $0.format == .bd })
+        pack = try pack.withReadAhead(1)
+        (pack.name, pack.drive, pack.source, pack.twistDeg) = ("secret", "secret", .measured, 2)
+        let line = String(format: "\nPack: measured · %.4f to %.4f mm · Twist 2° · Drive delay 1\n", pack.innerMm, pack.outerMm)
+        let packed = try details(pack)
+        for text in [packed.receipt, packed.sent] {
+            #expect(text.contains(line))
+            #expect(!text.contains("cmcmagBA5") && !text.contains("Trim") && !text.contains("secret"))
+        }
+        pack = try pack.withReadAhead(0)
+        (pack.source, pack.twistDeg) = (.library, -1.5)
+        #expect(pack.reportLine.hasPrefix("Pack: from the list · ") && pack.reportLine.hasSuffix(" mm · Twist -1.5°"))
     }
 
     @Test func lthBlocksManualAndAutomaticQueueStarts() throws {

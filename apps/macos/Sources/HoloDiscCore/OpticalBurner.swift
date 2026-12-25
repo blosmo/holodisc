@@ -247,6 +247,8 @@ public final class VirtualBurnerTransport: MMCTransport {
     public var maxWriteSpeedKBs: UInt32?
     /// Optional BD-R Media ID returned via READ DISC STRUCTURE (e.g. `"CMCMAG BA5"`).
     public var mediaID: String?
+    /// The INQUIRY product name. The print queue refuses a real drive that calls itself virtual.
+    public var product: String?
     public let profile: UInt16
     private let capacity: UInt32
     private var requestedKBs: UInt32 = 0
@@ -308,9 +310,9 @@ public final class VirtualBurnerTransport: MMCTransport {
             var b = [UInt8](repeating: 0x20, count: 36)
             b[0] = 0x05; b[1] = 0x80; b[2] = 0x05; b[3] = 0x32; b[4] = 31
             for (i, c) in "HOLODISC".utf8.enumerated() { b[8 + i] = c }
-            let product = MMCCDB.isCDProfile(profile) ? "Virtual CD-RW"
-                : (profile == 0x0011 || profile == 0x001B ? "Virtual DVD-R" : "Virtual BD-R")
-            for (i, c) in product.utf8.enumerated() { b[16 + i] = c }
+            let product = product ?? (MMCCDB.isCDProfile(profile) ? "Virtual CD-RW"
+                : (profile == 0x0011 || profile == 0x001B ? "Virtual DVD-R" : "Virtual BD-R"))
+            for (i, c) in product.utf8.prefix(16).enumerated() { b[16 + i] = c }
             for (i, c) in "1.0 ".utf8.enumerated() { b[32 + i] = c }
             return fill(b)
         case .getConfiguration:
@@ -528,6 +530,15 @@ public struct DiscProbe: Sendable, Hashable {
         if isDVDR { return .dvdR47 }
         if isCD { return .cdR700 }
         return mediaID.flatMap(BluRayMediaPreset.matching(mediaID:))
+    }
+    /// A blank Blu-ray that no built-in track fits.
+    public var hasNoBuiltInTrack: Bool { ready && isBDRSRM && detectedMediaPreset == nil }
+    /// With the wrong track a picture wraps around the hub many times and turns into rings. A track the
+    /// person picked in Media Stock counts as their answer. The same rule as `unknownBluray` in
+    /// `desktop/src/lib/discSetup.ts`, but the Mac has two automatic tracks: a new project starts with
+    /// `verbatimHTL`, and the Blu-ray button sets `cmcmagBA5`.
+    public func needsPack(preset: BluRayMediaPreset, pack: DiscProfile?) -> Bool {
+        pack == nil && [.cmcmagBA5, .verbatimHTL].contains(preset) && hasNoBuiltInTrack
     }
     /// Writing sectors does not establish optical contrast. Keep this advisory
     /// separate from MMC readiness and never substitute an unmeasured stock.
@@ -776,11 +787,11 @@ public struct BurnHistory: Sendable {
         case .writer(let writer):
             let project = writer.project
             format = format ?? project.discFormat
-            details += "\nStock: \(project.mediaPreset.rawValue) · Trim: \(project.spiralShearTrimDeg)°"
-            if let profile = writer.discProfile {
-                details += "\nDisc profile: \(profile.source.rawValue) · \(profile.kind) \(profile.mediaId) · Twist: \(profile.twistDeg)°"
-                details += String(format: " · %.3f–%.3f mm", profile.innerMm, profile.outerMm)
-                if profile.plainRing { details += " · Plain ring" }
+            // With a pack, the project's own disc settings are not used.
+            if let pack = writer.discProfile {
+                details += "\n" + pack.reportLine
+            } else {
+                details += "\nStock: \(project.mediaPreset.rawValue) · Trim: \(project.spiralShearTrimDeg)°\nPack: none"
             }
             details += "\nDesign: \(project.renderStyle.rawValue) · \(writer.field.views) views"
             details += String(format: " · %.2f mm coverage", writer.plan.radialMap.coveredWidthMm)
@@ -789,6 +800,7 @@ public struct BurnHistory: Sendable {
             format = format ?? .bdr25
             details += "\nTest: \(image.kind.rawValue) · Stock: \(image.stock.rawValue)"
             if let trim = image.verificationTrim { details += " · Verification trim: \(trim)°" }
+            details += "\nPack: none"
         case .isoFile: details += "\nSource: ISO"
         }
         details += String(format: "\nElapsed: %.0f s · Average: %.2f MB/s", progress.elapsedSeconds, progress.throughputMBs)
@@ -1034,6 +1046,19 @@ public actor OpticalBurner {
     private let settle: OSAllocatedUnfairLock<MediaSettle>
 
     public init() { self.init(hardware: Hardware()) }
+
+    /// For a picture run of the app: `drive` answers like a burner with this blank Blu-ray in it, and no
+    /// probe or burn opens real hardware. Do not eject: that still looks for a real drive.
+    public static func simulated(_ drive: OpticalDrive, mediaID: String) -> OpticalBurner {
+        OpticalBurner(hardware: Hardware(
+            drives: { [drive] },
+            open: { _ in
+                let disc = VirtualBurnerTransport(simulatedMBs: 30, maxWriteSpeedKBs: 26_970, mediaID: mediaID)
+                disc.product = drive.product
+                return disc
+            },
+            unmount: { _ in }))
+    }
 
     init(hardware: Hardware) {
         self.hardware = hardware

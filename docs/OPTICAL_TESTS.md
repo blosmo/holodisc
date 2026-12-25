@@ -46,7 +46,7 @@ space is outside the test. Use a new disc for the artwork.
 Use Node.js 24 and run `npm install --ignore-scripts` in the open-source checkout.
 
 1. Choose a starting preset. For CMCMAG BA5, use the example below. For
-   unknown media such as VERBAT IMe, try `standard` as an unverified baseline.
+   unknown media such as VERBAT IMe, set up a disc pack in the app instead.
    Check the hub before selecting a batch preset. Only use `verbatIMeBX6A031`
    for the [reported Verbatim MK-BX6A031 S-0824 batch](https://github.com/blosmo/holodisc/issues/5).
    Media ID alone cannot distinguish batches. Its measured radii are equivalent to

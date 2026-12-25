@@ -29,6 +29,11 @@ enum StudioSnapshotQA {
             }
             return
         }
+        if let index = args.firstIndex(of: "--snapshot-unknown-disc"), index + 1 < args.count {
+            let outDir = URL(fileURLWithPath: args[index + 1], isDirectory: true)
+            Task { @MainActor in exit(await captureUnknownDisc(outputDir: outDir) ? 0 : 1) }
+            return
+        }
         if let index = args.firstIndex(of: "--snapshot-home"), index + 1 < args.count {
             let outDir = URL(fileURLWithPath: args[index + 1], isDirectory: true)
             Task { @MainActor in exit(await captureHome(outputDir: outDir) ? 0 : 1) }

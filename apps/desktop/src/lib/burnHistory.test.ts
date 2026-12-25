@@ -1,5 +1,6 @@
 import { afterEach, expect, test, vi } from "vitest";
 import type { BurnProgress, DiscProbe, OpticalDrive } from "../tauriBridge";
+import type { DiscProfile } from "@holodisc/optical/discProfiles";
 import { readHistory, saveHistory, guidance, recordBurn } from "./burnHistory";
 import { sameDisc, stagingBytes, storageIssue } from "./burnPreflight";
 
@@ -64,4 +65,17 @@ test("storage errors never turn a completed write into a failed burn", () => {
   expect(result.unsavedReport).toContain("CMCMAG BA5");
   expect(result.unsavedReport).toContain("Trim -10°");
   expect(result.unsavedReport).not.toContain("secret");
+});
+
+test("a report names the track the burn used, and never the person's pack name", () => {
+  let value: string | null = null;
+  vi.stubGlobal("localStorage", { getItem: () => value, setItem: (_: string, v: string) => value = v, removeItem: () => value = null });
+  vi.stubGlobal("window", new EventTarget());
+  recordBurn(progress, drive, probe, "windows", "x2", settings);
+  expect(readHistory()[0].report).toMatch(/cmcmagBA5 · Trim -10°\nPack: none/);
+  const pack = { format: "bdr", name: "secret", source: "measured", drive: "secret", innerMm: 23.98, outerMm: 57.97, twistDeg: 2, readAhead: 1 } as DiscProfile;
+  recordBurn(progress, drive, probe, "windows", "x2", { ...settings, discProfile: pack });
+  const { report } = readHistory()[0];
+  expect(report).toContain("Pack: measured · 23.9800 to 57.9700 mm · Twist 2° · Drive delay 1");
+  expect(report).not.toMatch(/cmcmagBA5|Trim|secret/);
 });

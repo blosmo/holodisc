@@ -63,7 +63,7 @@ public struct BurnReportDraft: Sendable {
         let fields = ["HoloDisc ", "Drive: ", "Selected writer: ", "Connection: ", "Disc: ", "Requested: ",
                       "Free blocks before burn: ", "Maximum speed: ", "Write command: ",
                       "BD-R polarity: ", "Drive speed (start/end): ", "Failed during: ", "Completed · Verified sectors: ",
-                      "Stock: ", "Design: ", "Light: ", "Test: ", "Source: ISO", "Elapsed: "]
+                      "Stock: ", "Pack: ", "Design: ", "Light: ", "Test: ", "Source: ISO", "Elapsed: "]
         let lines = text.split(separator: "\n").compactMap { part -> String? in
             let line = String(part)
             guard line.count <= 256, line.rangeOfCharacter(from: .controlCharacters) == nil,

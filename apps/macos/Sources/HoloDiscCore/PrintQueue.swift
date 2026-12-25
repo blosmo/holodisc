@@ -133,9 +133,11 @@ public struct PrintQueueItem: Identifiable, Sendable {
     public let speed: BurnSpeed
     public let eject: Bool
     /// The person's pack of discs, as it was when they added the design.
-    public let discProfile: DiscProfile?
+    public private(set) var discProfile: DiscProfile?
+    /// The person chose "Add anyway" for a disc without a built-in track.
+    public let acceptsUnknownDisc: Bool
     private let correction: PrintPlan.Correction
-    private let requiredBlocks: Int
+    private var requiredBlocks: Int
     private let sources: [Source]
     private var files: Files?
     public var title: String { original.title.isEmpty ? "Untitled Disc" : original.title }
@@ -143,7 +145,8 @@ public struct PrintQueueItem: Identifiable, Sendable {
     public var prepared: Bool { sources.isEmpty || files != nil }
 
     public init(project: DiscProject, document: Int, drive: OpticalDrive, speed: BurnSpeed,
-                eject: Bool, calibrationData: Data?, discProfile: DiscProfile? = nil) throws {
+                eject: Bool, calibrationData: Data?, discProfile: DiscProfile? = nil,
+                acceptsUnknownDisc: Bool = false) throws {
         let discProfile = discProfile?.format.discFormat == project.discFormat ? discProfile : nil
         if let issue = BurnPreflight.issue(project, drive: drive, discProfile: discProfile) { throw BurnError.notReady(issue) }
         original = project
@@ -152,6 +155,7 @@ public struct PrintQueueItem: Identifiable, Sendable {
         self.speed = speed
         self.eject = eject
         self.discProfile = discProfile
+        self.acceptsUnknownDisc = acceptsUnknownDisc
         correction = calibrationData.map(PrintPlan.Correction.saved) ?? .manual
         // Capture every source at Add, before a background worker can
         // begin copying the first of several attachments.
@@ -293,6 +297,22 @@ public struct PrintQueueItem: Identifiable, Sendable {
         return plan.profileIssue(stock: stock, currentCalibration: currentCalibration)
     }
 
+    /// A Blu-ray without a built-in track, and nobody chose a track, a pack or "Add anyway" for it.
+    public func needsPack(_ probe: DiscProbe) -> Bool {
+        !drive.isVirtual && format == .bdr25 && !acceptsUnknownDisc
+            && probe.needsPack(preset: original.mediaPreset, pack: discProfile) && plan(for: probe).profile == nil
+    }
+
+    /// This design with a pack that the person set up after they added it.
+    fileprivate func using(_ pack: DiscProfile) -> Self? {
+        guard pack.format.discFormat == format, original.minimumClusters <= original.discClusters(discProfile: pack),
+              BurnPreflight.issue(original, drive: drive, discProfile: pack) == nil else { return nil }
+        var copy = self
+        copy.discProfile = pack
+        copy.requiredBlocks = PrintPlan.minimumBlocks(for: original, discProfile: pack)
+        return copy
+    }
+
     public func accepts(_ probe: DiscProbe) -> Bool {
         prepared && compatible(probe) && (drive.isVirtual || speed == .max || probe.offersFixedSpeed(speed))
     }
@@ -322,6 +342,8 @@ public struct PrintQueue: Sendable {
         }
     }
 
+    /// The job and the disc that a first Print Next asked about.
+    private var asked: (id: UUID, disc: DiscProbe.Selection)?
     private var approved: Reservation?
     private var blocked: [UInt64: DiscProbe.Selection] = [:]
 
@@ -425,6 +447,18 @@ public struct PrintQueue: Sendable {
         return false
     }
 
+    /// True after a first Print Next for a disc without a built-in track. The next one burns.
+    public func asksAboutUnknownDisc(_ probe: DiscProbe) -> Bool {
+        guard let asked, let head = items.first else { return false }
+        return asked.id == head.id && asked.disc == probe.selection && head.needsPack(probe)
+    }
+
+    /// The person set up a pack for the unknown disc of the first job, so that job uses it.
+    public mutating func adopt(_ pack: DiscProfile, probe: DiscProbe) {
+        guard let head = items.first, head.needsPack(probe), pack.fits(probe), let changed = head.using(pack) else { return }
+        items[0] = changed
+    }
+
     /// Reserve a slot and retain the staged files through mastering, writes
     /// and finalization. Pending jobs remain editable during the burn.
     public mutating func reserve(_ id: UUID, drive: OpticalDrive, probe: DiscProbe, auto: Bool,
@@ -447,8 +481,13 @@ public struct PrintQueue: Sendable {
             guard seconds == nil else { return nil }
             let plan = head.plan(for: probe)
             guard plan.minimumBlocks <= Int(probe.freeBlocks) else { return nil }
+            if head.needsPack(probe), !asksAboutUnknownDisc(probe) {
+                asked = (id, probe.selection)
+                return nil
+            }
             reservation = Reservation(item: head, plan: plan)
         }
+        asked = nil
         used(drive, probe: probe)
         active = head
         remove(id)

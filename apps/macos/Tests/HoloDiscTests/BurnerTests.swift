@@ -318,6 +318,28 @@ struct EjectAndCoverageTests {
         #expect(buffalo.detectedMediaPreset == nil)
         #expect(buffalo.opticalWarning != nil)
 
+        // The Mac side of `unknownBluray.test.ts`.
+        #expect(buffalo.needsPack(preset: .cmcmagBA5, pack: nil))
+        for project in [DiscProject(), .starter(), .rotating3DShowcase()] {
+            #expect(buffalo.needsPack(preset: project.mediaPreset, pack: nil), "The app picks \(project.mediaPreset.label) itself")
+        }
+        #expect(!buffalo.needsPack(preset: .verbatIMeBX6A031, pack: nil), "A chosen track is an answer")
+        let pack = try #require(DiscProfile.library.first { $0.format == .bd })
+        #expect(!buffalo.needsPack(preset: .cmcmagBA5, pack: pack))
+        #expect(!probe.needsPack(preset: .cmcmagBA5, pack: nil), "CMCMAG BA5 has a built-in track")
+        var other = buffalo
+        other.mediaID = nil
+        #expect(other.needsPack(preset: .cmcmagBA5, pack: nil))
+        other.isBlank = false
+        #expect(!other.needsPack(preset: .cmcmagBA5, pack: nil), "Not ready")
+        other = buffalo
+        other.bdPolarity = .lth
+        #expect(!other.needsPack(preset: .cmcmagBA5, pack: nil))
+        for profile in [UInt16(0x11), MMCCDB.cdRProfile] {
+            let disc = try BurnSession(transport: VirtualBurnerTransport(profile: profile)).probe()
+            #expect(disc.ready && !disc.needsPack(preset: .cmcmagBA5, pack: nil))
+        }
+
         let plainDrive = VirtualBurnerTransport(mediaID: nil)
         let plainProbe = try BurnSession(transport: plainDrive).probe()
         #expect(plainProbe.mediaID == nil)

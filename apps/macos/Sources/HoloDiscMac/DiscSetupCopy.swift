@@ -160,5 +160,12 @@ enum DiscSetupCopy {
     static let otherDisc = "The pack you used last is a different disc. Pick the one that matches."
     static let packSetsTrack = "The disc pack sets the track. To change Twist, open Settings → Disc packs → Adjust."
 
+    // A Blu-ray without a built-in track
+    static let unknownDisc = "HoloDisc doesn't know this disc. Set up a pack so it can measure one."
+    static let unknownDiscBurn = "HoloDisc doesn't know this disc. Without a pack, your picture will probably come out as thin rings."
+    static let unknownDiscQueue = "HoloDisc doesn't know this disc. Set up a pack, or choose Print Next again to burn anyway."
+    static let burnAnyway = "Burn anyway"
+    static let queueAnyway = "Add anyway"
+
     static let parallels = "Parallels Desktop is open. Quit it before you burn. It can take over the drive."
 }

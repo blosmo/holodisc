@@ -1,6 +1,7 @@
 import { burnReport } from "./burnReport";
 import type { StudioDocument } from "./studioTypes";
 import type { BurnProgress, BurnSpeed, DiscProbe, OpticalDrive } from "../tauriBridge";
+import type { DiscProfile } from "@holodisc/optical/discProfiles";
 
 const storageKey = import.meta.env.MODE === "nightly" ? "holodisc.nightly.burns.v1" : "holodisc.burns.v1";
 export const outcomes = ["Clear image", "Only rings", "No image", "Curved lines", "Ghosting"] as const;
@@ -47,6 +48,14 @@ export function saveHistory(records: Receipt[]) {
   } catch { return false; }
 }
 
+/** Enum-like fields can originate in imported documents, not only Studio. */
+const token = (value?: string) => value && /^[a-zA-Z0-9,._-]{1,48}$/.test(value) ? value : undefined;
+
+/** The track of a pack. Its name is the person's own text, so it stays out. */
+const packReport = (pack: DiscProfile) =>
+  [`Pack: ${pack.source === "measured" ? "measured" : "from the list"}`, `${pack.innerMm.toFixed(4)} to ${pack.outerMm.toFixed(4)} mm`,
+    pack.twistDeg && `Twist ${pack.twistDeg}°`, pack.readAhead && `Drive delay ${pack.readAhead}`].filter(Boolean).join(" · ");
+
 export function recordBurn(progress: BurnProgress, drive: OpticalDrive | undefined, probe: DiscProbe | null,
   os: string | undefined, speed: BurnSpeed, settings: Pick<StudioDocument, "format" | "mediaPreset"> & Partial<StudioDocument>,
   test = false): BurnProgress {
@@ -55,13 +64,14 @@ export function recordBurn(progress: BurnProgress, drive: OpticalDrive | undefin
   // Never retain project titles, paths, files, raw errors or artwork. A
   // completed write says nothing about whether the image was visible.
   try {
-    const { format, mediaPreset, renderStyle, span, spiralShearTrimDeg, lightElevationDeg, lightAzimuthDeg, views } = settings;
-    // Enum-like fields can originate in imported documents, not only Studio.
-    const token = (value?: string) => value && /^[a-zA-Z0-9,._-]{1,48}$/.test(value) ? value : undefined;
+    const { format, mediaPreset, renderStyle, span, spiralShearTrimDeg, lightElevationDeg, lightAzimuthDeg, views, discProfile } = settings;
+    const pack = discProfile?.format === format ? discProfile : undefined;
     const report = [
       burnReport(format, os, drive, probe, speed, progress),
-      [test ? "Drive test" : token(renderStyle), token(span), token(mediaPreset),
-        Number.isFinite(spiralShearTrimDeg) && `Trim ${spiralShearTrimDeg}°`].filter(Boolean).join(" · "),
+      // With a pack, the project's own disc settings are not used.
+      [test ? "Drive test" : token(renderStyle), token(span), ...(pack ? [] : [token(mediaPreset),
+        Number.isFinite(spiralShearTrimDeg) && `Trim ${spiralShearTrimDeg}°`])].filter(Boolean).join(" · "),
+      pack ? packReport(pack) : "Pack: none",
       Number.isFinite(lightElevationDeg) && Number.isFinite(lightAzimuthDeg) && `Light: ${lightAzimuthDeg}° / ${lightElevationDeg}°`,
       format === "bdr" && renderStyle === "stereoParallax3D" && Number.isInteger(views) &&
         `${views} views · ${token(settings.stereoProjection) ?? "uprightTopArc"}`,

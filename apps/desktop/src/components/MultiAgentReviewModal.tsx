@@ -709,6 +709,7 @@ export function MultiAgentReviewModal({
 
   const [verdicts, setVerdicts] = useState<AiReviewerVerdict[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
+  const [saveFailed, setSaveFailed] = useState("");
 
   const audit = useMemo(() => computeOpticalAudit(field, doc, parallax), [field, doc, parallax]);
 
@@ -747,6 +748,7 @@ export function MultiAgentReviewModal({
   }
 
   const handleDownloadProof = () => {
+    setSaveFailed("");
     if (!stripCanvasRef.current || !anaglyphCanvasRef.current || !depthCanvasRef.current) return;
     const dataUrl = composeProofPackPng(
       stripCanvasRef.current,
@@ -757,7 +759,8 @@ export function MultiAgentReviewModal({
     );
     if (!dataUrl) return;
     const safeTitle = (doc.title || "holodisc").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    void fetch(dataUrl).then((r) => r.blob()).then((png) => saveFile(png, `${safeTitle}-optical-proof.png`));
+    void fetch(dataUrl).then((r) => r.blob()).then((png) => saveFile(png, `${safeTitle}-optical-proof.png`))
+      .catch((error) => setSaveFailed(String(error)));
   };
 
   const handleRunAiCouncil = async () => {
@@ -1159,7 +1162,8 @@ export function MultiAgentReviewModal({
             flexShrink: 0,
           }}
         >
-          <button type="button" className="btn" onClick={handleDownloadProof}>
+          {saveFailed && <span role="alert" className="burn-caption">{saveFailed}</span>}
+              <button type="button" className="btn" onClick={handleDownloadProof}>
             Download Proof PNG
           </button>
           <button type="button" className="btn btn-primary" onClick={onClose}>

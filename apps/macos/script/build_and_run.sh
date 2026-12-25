@@ -80,13 +80,13 @@ APP_BUNDLE="$DIST_DIR/HoloDisc.app"
 APP_BINARY="$APP_BUNDLE/Contents/MacOS/HoloDisc"
 BUNDLE_ID="org.holodisc.studio"
 if [ "$NIGHTLY" = 1 ]; then
-  HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.3}"
+  HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.4}"
   BUNDLE_ID="org.holodisc.studio.nightly"
   APP_BUNDLE="$DIST_DIR/HoloDisc Nightly.app"
   APP_BINARY="$APP_BUNDLE/Contents/MacOS/HoloDisc Nightly"
   SWIFTPM_ARCH_ARGS+=(--scratch-path "$ROOT_DIR/.build/nightly" -Xswiftc -DHOLODISC_NIGHTLY)
 fi
-HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.2}"
+HOLODISC_VERSION="${HOLODISC_VERSION:-2.3.3}"
 WORK_DIR="$(mktemp -d /tmp/holodisc-mac-build.XXXXXX)"
 cleanup() { rm -rf "$WORK_DIR"; }
 trap cleanup EXIT

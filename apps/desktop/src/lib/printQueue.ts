@@ -1,4 +1,6 @@
 import { matchMediaId } from "@holodisc/optical/bdStock";
+import { activeProfile, readStore } from "./discProfileStore";
+import { setupCopy, unknownBluray } from "./discSetup";
 import { stagingBytes, storageIssue } from "./burnPreflight";
 import type { DiscFormat } from "@holodisc/optical/dvd";
 import type { BurnProgress, BurnSpeed, DiscProbe, OpticalDrive } from "../tauriBridge";
@@ -53,6 +55,8 @@ const medium = { bdr: "BD-R", dvdr: "DVD-R or DVD+R", cdr700: "CD-R or CD-RW" };
 // Photo trials are restricted to a single direct print.
 export type QueueSettings = {
   speed: BurnSpeed;
+  /** The person already chose to go on with a disc that HoloDisc does not know. */
+  unknownDiscOk?: boolean;
   calibration: { kind: "automatic" | "manual" } | { kind: "saved" | "suggested"; profile: DriveProfile };
 };
 
@@ -74,6 +78,7 @@ export type PrintJob = Pick<StudioImage, "doc" | "clusters" | "dvdFrame" | "medi
   originalDoc?: StudioImage["doc"];
   copying: boolean;
   token?: string;
+  unknownDiscOk?: boolean;
 };
 
 // Only the current attempt may hold a composed field. Discarding the fuse
@@ -110,7 +115,7 @@ export function printJob(id: string, image: StudioImage, drive: OpticalDrive, pr
     profiles: choice.kind === "automatic" && !key && !drive.isVirtual && speed !== "max" && doc.format === "bdr"
       ? snapshotDriveProfiles(drive, speed, doc.mediaPreset) : undefined,
     drive: { ...drive }, driveName: drive.displayName, isVirtual: drive.isVirtual,
-    hasArtwork: image.hasArtwork, calibration: choice.kind, savedAtQueue: saved ?? undefined,
+    hasArtwork: image.hasArtwork, unknownDiscOk: settings?.unknownDiscOk, calibration: choice.kind, savedAtQueue: saved ?? undefined,
     blocks: Math.ceil(image.plan.totalBytes / 2048), copying: diskMixtapeFiles.length > 0,
   };
 }
@@ -122,6 +127,16 @@ function resolveJob(job: PrintJob, probe: DiscProbe | null): PrintJob {
   const profile = job.profiles.get(key) ?? edgeCorrection(key, job.doc,
     job.doc.span === "full" && job.doc.renderStyle === "stereoParallax3D") ?? undefined;
   return profile ? { ...job, profile } : job;
+}
+
+const needsPack = (job: PrintJob, probe: DiscProbe | null) =>
+  !job.isVirtual && job.format === "bdr" && !job.unknownDiscOk && !job.profile && !job.doc.discProfile &&
+  unknownBluray(probe, job.doc.mediaPreset);
+
+/** A pack that the person set up after adding the design counts for a disc that HoloDisc does not know. */
+function withNewPack(job: PrintJob, probe: DiscProbe | null): PrintJob {
+  const discProfile = needsPack(job, probe) ? activeProfile(readStore(), job.format, probe) : undefined;
+  return discProfile ? { ...job, doc: { ...job.doc, discProfile } } : job;
 }
 
 export function preparePrintAttempt(job: PrintJob): PrintAttempt {
@@ -219,6 +234,8 @@ export class PrintQueue {
   private generation = 0;
   private fuse?: { started: number; last: number; wall: number; signature: string; attempt: PrintAttempt };
   private used = new Map<string, Pick<DiscProbe, "profile" | "mediaId">>();
+  /** The job and disc that a first Print Next asked about. */
+  private asked?: string;
   private readonly io: QueueIO;
 
   constructor(io: QueueIO) { this.io = io; }
@@ -308,7 +325,7 @@ export class PrintQueue {
         this.reset("Check the drive and try again.");
         return;
       }
-      const resolved = this.fuse?.attempt ?? resolveJob(job, probe);
+      const resolved = this.fuse?.attempt ?? withNewPack(resolveJob(job, probe), probe);
       const signature = probe && JSON.stringify([job.id, job.drive.id, job.drive.vendor, job.drive.product,
         job.drive.revision, job.speed, job.doc.mediaPreset, job.doc.spiralShearTrimDeg, job.calibration,
         job.profile, resolved.profile, probe.profile, probe.mediaId, probe.bdPolarity, probe.freeBlocks, probe.capacityBlocks]);
@@ -333,6 +350,12 @@ export class PrintQueue {
           const message = probe?.warning || `Insert a matching blank ${medium[job.format]}.`;
           if (this.fuse) this.arm(false, message);
           else this.reset(message);
+          return;
+        }
+        const question = `${job.id} ${probe.mediaId}`;
+        if (manual && this.asked !== question && needsPack(resolved, probe)) {
+          this.asked = question;
+          this.reset(setupCopy.unknownDiscQueue);
           return;
         }
         // Optional media ID and capacity responses can disappear on a retry.
@@ -362,6 +385,7 @@ export class PrintQueue {
         }
         if (began - this.fuse.started < fuseMs) return;
       }
+      this.asked = undefined;
       this.activeId = job.id;
       this.reset();
       const result = await this.io.submit(attempt, probe);

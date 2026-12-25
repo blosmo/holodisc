@@ -4,6 +4,9 @@ import { createDocumentFromTemplate } from "./studioEngine";
 import { composeBurnField, planStudioImage } from "./studioBurn";
 import { guidedTestPlan } from "./guidedTest";
 import { profileKey } from "./driveProfiles";
+import { discLibrary } from "@holodisc/optical/discProfiles";
+import { saveDiscProfile } from "./discProfileStore";
+import { setupCopy } from "./discSetup";
 import { blankForJob, printJob, PrintQueue, queueLimit, preparePrintAttempt, type PrintAttempt } from "./printQueue";
 
 const drive: OpticalDrive = {
@@ -277,6 +280,8 @@ test("losing optional metadata cannot turn a used disc into a new blank", async 
   expect(io.submit).toHaveBeenCalledOnce();
   expect(queue.auto).toBe(false);
   await queue.check(true);
+  expect(queue.status).toBe(setupCopy.unknownDiscQueue);
+  await queue.check(true);
   expect(io.submit).toHaveBeenCalledTimes(2);
 });
 
@@ -392,6 +397,10 @@ test.each([
   expect(queue.status).toContain("Print Next");
   expect(io.submit).not.toHaveBeenCalled();
   await queue.check(true);
+  if ("mediaId" in patch && patch.mediaId !== "VERBAT IMf") {
+    expect(io.submit).not.toHaveBeenCalled();
+    await queue.check(true);
+  }
   expect(io.submit).toHaveBeenCalledOnce();
 });
 
@@ -509,4 +518,47 @@ test("Auto cancels when a captured print speed changes during the countdown", as
   await ticks(1);
   expect(queue.auto).toBe(false);
   expect(io.submit).not.toHaveBeenCalled();
+});
+
+test.each([false, true])("Print Next asks once about an unknown disc without a pack, unless the burn window did (%s)", async unknownDiscOk => {
+  const { queue, io } = fixture();
+  const unknown = { ...blank, mediaId: "VERBAT IMe" };
+  io.inspect.mockResolvedValue({ drive, probe: unknown });
+  queue.remove("first");
+  queue.add(printJob("a", image, drive, unknown, "x2", true, { speed: "x2", calibration: { kind: "automatic" }, unknownDiscOk }));
+  await queue.check(true);
+  if (!unknownDiscOk) {
+    expect(io.submit).not.toHaveBeenCalled();
+    expect(queue.status).toBe(setupCopy.unknownDiscQueue);
+    await queue.check(true);
+  }
+  expect(io.submit).toHaveBeenCalledOnce();
+});
+
+test("a different unknown disc brings the question back", async () => {
+  const { queue, io } = fixture();
+  queue.jobs[0] = printJob("a", image, drive, null, "x2", true, { speed: "x2", calibration: { kind: "automatic" } });
+  for (const mediaId of ["VERBAT IMe", "OTHER 001"]) {
+    io.inspect.mockResolvedValue({ drive, probe: { ...blank, mediaId } });
+    await queue.check(true);
+    expect(queue.status).toBe(setupCopy.unknownDiscQueue);
+  }
+  expect(io.submit).not.toHaveBeenCalled();
+  await queue.check(true);
+  expect(io.submit).toHaveBeenCalledOnce();
+});
+
+test("a pack set up after the question is used by the waiting design", async () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) });
+  const { queue, io } = fixture();
+  queue.jobs[0] = printJob("a", image, drive, null, "x2", true, { speed: "x2", calibration: { kind: "automatic" } });
+  io.inspect.mockResolvedValue({ drive, probe: { ...blank, mediaId: "VERBAT IMe" } });
+  await queue.check(true);
+  expect(io.submit).not.toHaveBeenCalled();
+  const { hub: _, ...known } = discLibrary.find(product => product.kind === "BD-R")!;
+  const pack = saveDiscProfile({ ...known, id: "pack", mediaId: "VERBAT IMe" });
+  await queue.check(true);
+  expect(io.submit.mock.calls[0][0].image.doc.discProfile).toEqual(pack);
+  expect(queue.jobs).toEqual([]);
 });

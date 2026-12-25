@@ -4,7 +4,7 @@ import { blankArtwork, stagingBytes, storageIssue } from "../lib/burnPreflight";
 import type { DiscProfile } from "@holodisc/optical/discProfiles";
 import { DiscProfilePicker } from "./DiscProfiles";
 import { MediaStock } from "./MediaStock";
-import { setupCopy } from "../lib/discSetup";
+import { setupCopy, unknownBluray } from "../lib/discSetup";
 import { burnReport, compatibilityUrl, discAdvice, dvdCloseFailed } from "../lib/burnReport";
 import { blankForJob, effectiveWriteSpeed, writeSpeedOptions, type PrintQueueControls } from "../lib/printQueue";
 import { guidedTestPlan } from "../lib/guidedTest";
@@ -325,6 +325,7 @@ export function BurnSheetModal({
     {
       testing, setTesting: openTest => setTestSpeed(openTest ? "x2" : null),
       chooseTest: manualTest,
+      setUp: testing && !isVirtual && !matchMediaId(probe?.mediaId ?? "") && probe?.ready && probe.profile === 0x41 ? onSetupDiscs : undefined,
       prepare: plan && !testIssue && onDriveTest ? () => onDriveTest(effectiveSpeed, plan.key, true) : undefined,
       hint: testIssue ?? (plan ? `${probe?.mediaId} · ${speedLabel(effectiveSpeed)} · Uses one blank BD-R.`
         : manualTest ? batchHint(probe?.mediaId ?? "") ?? "This drive or disc could not be matched to a test preset. Check the media ID before continuing."
@@ -334,6 +335,10 @@ export function BurnSheetModal({
   );
   // A measured pack replaces the older drive calibration.
   const profile = discProfile && !calibrating ? undefined : calibration.active ?? undefined;
+  const unknownDisc = format === "bdr" && !isVirtual && !calibrating && !profile && !discProfile && !!onSetupDiscs && unknownBluray(probe, projectPreset);
+  const [askFirst, setAskFirst] = useState<"burn" | "queue" | null>(null);
+  const asking = unknownDisc ? askFirst : null;
+  useEffect(() => setAskFirst(null), [open, unknownDisc, probe?.mediaId]);
   const effectiveImage = useMemo(() => {
     if (!printImage || !profile) return printImage;
     try {
@@ -347,6 +352,10 @@ export function BurnSheetModal({
   const mediaBandMm = effectiveImage ? effectiveImage.preview.mediaBandMm : baseBand;
   const mediaPreset = profile?.mediaPreset ?? projectPreset;
   const spiralShearTrimDeg = profile?.spiralShearTrimDeg ?? projectTrim;
+  const addToQueue = () => {
+    if (calibration.choice && printQueue.add({ speed: effectiveSpeed, calibration: calibration.choice, unknownDiscOk: unknownDisc })) onClose();
+  };
+
   if (!open) return null;
   const storageProblem = issue(required);
   const invalidWriter = !calibrating && isTauriRuntime() && !isVirtual && readiness.canStart && isoPlan &&
@@ -702,12 +711,18 @@ export function BurnSheetModal({
             )}
 
             {/* BD-R Media ID Stock Mismatch Banner (matches macOS BurnSheetView) */}
-            {!isVirtual && !profile && !discProfile &&
+            {unknownDisc && <div className="banner-row banner-warn" role="status">
+              <span className="banner-row-lead">
+                <IconWarning size={14} style={{ flexShrink: 0 }} />
+                <span><strong>{probe?.mediaId}</strong> {setupCopy.unknownDiscBurn}</span>
+              </span>
+            </div>}
+            {!isVirtual && !profile && !discProfile && !unknownDisc &&
               format === "bdr" &&
               probe?.ready && probe.bdPolarity !== "lth" &&
               (() => {
                 const recommended = matchMediaId(probe.mediaId ?? "");
-                const caution = !recommended
+                const caution = !recommended && testing && onSetupDiscs ? null : !recommended
                   ? batchHint(probe.mediaId ?? "") ?? "No verified preset for this media ID. Check contrast with calibration rings before a full burn."
                   : recommended === "cmcmagBA5" && probe.product.toUpperCase().includes("BDR-UD03")
                     ? "A BDR-UD03 with CMC BA5 produced no visible image in a reported burn. Check contrast with calibration rings first."
@@ -1208,21 +1223,28 @@ export function BurnSheetModal({
               </button>
               {isoPlan && <span className="burn-estimate" role="status">{estDuration} · {effectiveSpeedLabel}</span>}
               <div className="burn-mac-footer-right">
-                <button
+                {!asking && <button
                   type="button"
                   className="btn"
                   disabled={calibration.temporary || !printQueue.canAdd || !isoPlan || emptyDvd}
                   title={printQueue.addHint}
-                  onClick={() => {
-                    if (calibration.choice && printQueue.add({ speed: effectiveSpeed, calibration: calibration.choice })) onClose();
-                  }}
+                  onClick={() => unknownDisc ? setAskFirst("queue") : addToQueue()}
                 >
                   Add to Queue
-                </button>
-                <button
+                </button>}
+                {asking && <button type="button" className="btn" onClick={() => {
+                    setAskFirst(null);
+                    if (asking === "queue") addToQueue(); else onStartBurn(effectiveSpeed, profile, effectiveImage);
+                  }}
+                  disabled={!isTauri || !isoPlan || !readiness.canStart || !!invalidWriter || !!storageProblem || emptyArtwork}>
+                  {asking === "queue" ? setupCopy.queueAnyway : setupCopy.burnAnyway}
+                </button>}
+                {asking ? <button type="button" className="btn btn-primary btn-pill-cta" onClick={onSetupDiscs}>
+                  <IconDisc size={14} /><span>{setupCopy.setUp}</span>
+                </button> : <button
                   type="button"
                   className="btn btn-primary btn-pill-cta"
-                  onClick={() => onStartBurn(effectiveSpeed, profile, effectiveImage)}
+                  onClick={() => unknownDisc ? setAskFirst("burn") : onStartBurn(effectiveSpeed, profile, effectiveImage)}
                   disabled={!isTauri || !isoPlan || !readiness.canStart || !!invalidWriter || !!storageProblem || emptyDvd || (emptyArtwork && !isVirtual)}
                 >
                   {isVirtual ? <IconPlayCircle size={14} /> : <IconDisc size={14} />}
@@ -1235,7 +1257,7 @@ export function BurnSheetModal({
                         ? "Simulate"
                         : "Burn Disc"}
                   </span>
-                </button>
+                </button>}
               </div>
             </>
           )}
