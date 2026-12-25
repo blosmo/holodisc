@@ -1,6 +1,8 @@
 import { useEffect, useId, useState } from "react";
 import { guidance, outcomes, readHistory, saveHistory, type Outcome, type Receipt } from "../lib/burnHistory";
 import { burnReportUrl, shareableBurnDetails } from "../lib/burnReportLink";
+import { printCheckCopy, readPrint, type Print } from "../lib/printCheck";
+import { PrintCheckDialog } from "./PrintCheckDialog";
 import { openExternalUrl } from "../tauriBridge";
 import { IconArrowUpRight, IconCheck, IconChevronDown, IconCopy } from "./Icons";
 
@@ -52,6 +54,7 @@ function Details({ record, report, fixedResult, format }: ReportProps & { record
   const [openError, setOpenError] = useState(false);
   const [include, setInclude] = useState(true);
   const [review, setReview] = useState(false);
+  const [checking, setChecking] = useState<Print | null>(null);
   const previewId = useId();
   const [localChoice, setLocalChoice] = useState<Outcome>();
   const safe = shareableBurnDetails(report);
@@ -77,7 +80,8 @@ function Details({ record, report, fixedResult, format }: ReportProps & { record
     try { await openExternalUrl(burnReportUrl(include ? safe : "", choice, failed)); }
     catch { setOpenError(true); }
   }
-  const tip = offerChoice && guidance(record?.format ?? format ?? "bdr", choice);
+  const print = choice === "Curved lines" && offerChoice ? readPrint(record?.id) : null;
+  const tip = offerChoice && !print && guidance(record?.format ?? format ?? "bdr", choice);
   return <div className="burn-cal-block burn-report">
     {offerChoice && <fieldset className="burn-results">
       <legend>What do you see?</legend>
@@ -89,6 +93,11 @@ function Details({ record, report, fixedResult, format }: ReportProps & { record
         </button>)}
       </div>
     </fieldset>}
+    {print && <div className="print-check-offer">
+      <span className="burn-caption">A photo of the disc shows HoloDisc what went wrong.</span>
+      <button type="button" className="btn btn-primary" onClick={() => setChecking(print)}>{printCheckCopy.open}</button>
+    </div>}
+    {checking && <PrintCheckDialog print={checking} onClose={() => setChecking(null)} />}
     {tip && <span className="burn-caption" role="status">{tip}</span>}
     {error && <span role="alert">Couldn’t save feedback on this device.</span>}
     {safe && <>
@@ -108,7 +117,7 @@ function Details({ record, report, fixedResult, format }: ReportProps & { record
       {include && <pre id={previewId} hidden={!review} tabIndex={0}>{safe}</pre>}
     </>}
     <div className="burn-report-actions">
-      <button type="button" className="btn btn-primary" onClick={open}>
+      <button type="button" className={print ? "btn" : "btn btn-primary"} onClick={open}>
         Open report <IconArrowUpRight size={14} />
       </button>
       {include && safe && <button type="button" className="btn" onClick={copy} aria-live="polite">

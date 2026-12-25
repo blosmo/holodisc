@@ -4,6 +4,13 @@ All notable changes to HoloDisc are documented in this file. Format follows [Kee
 
 ## [Unreleased]
 
+## [2.3.4] - 2026-12-25
+
+- **Find the cause** — Did your picture come out swirled or twisted? After the burn, choose **Distorted image**, press **Find the cause** and add a photo of the disc. HoloDisc compares the photo with your design and tells you what is wrong with the disc pack. Press **Fix this pack** and your next burn uses the corrected pack.
+- **Your agent can help** — A connected agent can place the circles on your photo. Without one, drag them yourself. The check itself runs on your computer.
+- **When it can't tell** — HoloDisc says so and doesn't guess. It works for discs you burn with a disc pack from this version on. It needs a picture, not only rings.
+- **Still new** — We have tested it on one real photo and many simulated ones. We haven't burned a disc with a corrected pack yet.
+
 ## [2.3.3] - 2026-12-25
 
 - **Unknown Blu-rays** — Some Blu-rays printed as tight rings because HoloDisc didn't know their track. HoloDisc now stops before it burns a disc like that and offers to set up a pack. You can still burn anyway.

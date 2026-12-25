@@ -241,11 +241,24 @@ final class StudioModel {
 
     #if HOLODISC_NIGHTLY
     private static let burnHistoryKey = "Nightly.BurnHistory.v1"
+    private static let burnedPrintsKey = "Nightly.BurnedPrints.v1"
     #else
     private static let burnHistoryKey = "BurnHistory.v1"
+    private static let burnedPrintsKey = "BurnedPrints.v1"
     #endif
     private(set) var burnHistory = BurnHistory()
     private(set) var activeHistoryID: UUID?
+    /// Pictures of the last burns, for a print check. Only on this Mac.
+    private(set) var burnedPrints = BurnedPrints()
+
+    /// A burn is finished without this copy too, so a failure here stays silent.
+    func keepPrint(_ id: UUID, of writer: HybridISOWriter) async {
+        let print = await Task.detached(priority: .utility) { BurnedPrint(id: id, writer: writer) }.value
+        guard let print, burnHistory.entries.contains(where: { $0.id == id }) else { return }
+        burnedPrints.keep(print)
+        burnedPrints.forget(except: burnHistory.entries.map(\.id))
+        defaults?.set(burnedPrints.data, forKey: Self.burnedPrintsKey)
+    }
 
     func rateBurn(_ id: UUID, _ feedback: BurnHistory.Feedback?) {
         burnHistory.rate(id, feedback)
@@ -256,6 +269,8 @@ final class StudioModel {
         burnHistory = BurnHistory()
         activeHistoryID = nil
         defaults?.removeObject(forKey: Self.burnHistoryKey)
+        burnedPrints = BurnedPrints()
+        defaults?.removeObject(forKey: Self.burnedPrintsKey)
     }
 
     // MARK: Disc profiles
@@ -811,6 +826,7 @@ final class StudioModel {
         session = ProjectSession(store: store)
         self.defaults = defaults
         self.burnHistory = BurnHistory(data: defaults?.data(forKey: Self.burnHistoryKey))
+        burnedPrints = BurnedPrints(data: defaults?.data(forKey: Self.burnedPrintsKey))
         discProfiles = DiscProfileStore(data: defaults?.data(forKey: Self.discProfilesKey))
         if let defaults, defaults.object(forKey: Self.autoEjectAfterBurnKey) != nil {
             autoEjectAfterBurn = defaults.bool(forKey: Self.autoEjectAfterBurnKey)
@@ -2986,8 +3002,9 @@ final class StudioModel {
             || CommandLine.arguments.contains("--snapshot-home") || simulatesUnknownDisc
     }()
 
-    /// `--snapshot-unknown-disc` acts like a USB burner with a Blu-ray that has no built-in track.
+    /// These modes act like a USB burner with a Blu-ray that has no built-in track.
     nonisolated static let simulatesUnknownDisc = CommandLine.arguments.contains("--snapshot-unknown-disc")
+        || CommandLine.arguments.contains("--snapshot-print-check")
     nonisolated static let unknownDiscDrive: OpticalDrive = {
         var drive = OpticalDrive.virtualDryRun
         (drive.id, drive.vendor, drive.product, drive.isVirtual) = (42, "HOLODISC", "BD-R Simulator", false)
@@ -3189,6 +3206,9 @@ final class StudioModel {
                 return
             }
             await self.runBurn(.writer(writer), drive: drive, speed: speed, simulated: simulated, cancellation: cancellation, eject: queued?.item.eject)
+            if !calibrationRing, self.isBurnCompleted, let id = self.activeHistoryID {
+                Task { await self.keepPrint(id, of: writer) }
+            }
             if self.isBurnCompleted, !calibrationRing, document == self.documentToken,
                snapshot.tileGrid == original.tileGrid,
                let label = TileWall.completedLabel(original: original, current: self.project, drive: drive) {

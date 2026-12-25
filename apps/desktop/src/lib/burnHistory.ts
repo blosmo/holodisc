@@ -1,4 +1,5 @@
 import { burnReport } from "./burnReport";
+import { forgetPrints } from "./printCheck";
 import type { StudioDocument } from "./studioTypes";
 import type { BurnProgress, BurnSpeed, DiscProbe, OpticalDrive } from "../tauriBridge";
 import type { DiscProfile } from "@holodisc/optical/discProfiles";
@@ -43,6 +44,7 @@ export function saveHistory(records: Receipt[]) {
   try {
     if (records.length) localStorage.setItem(storageKey, JSON.stringify(records.slice(0, 50)));
     else localStorage.removeItem(storageKey);
+    forgetPrints(new Set(records.map(r => r.id)));
     window.dispatchEvent(new Event("holodisc-history"));
     return true;
   } catch { return false; }

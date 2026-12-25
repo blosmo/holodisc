@@ -78,6 +78,7 @@ let package = Package(
                 .copy("Resources/StarterMeshes"),
                 .copy("Resources/DrivePhoto.js"),
                 .copy("Resources/DiscTiming.js"),
+                .copy("Resources/PrintCheck.js"),
                 .copy("Resources/DriveTest.js"),
             ],
             linkerSettings: [
@@ -86,6 +87,7 @@ let package = Package(
                 .linkedFramework("Metal"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("JavaScriptCore"),
+                .linkedFramework("WebKit"),
                 .linkedFramework("Security"),
                 .linkedFramework("CoreML"),
             ]

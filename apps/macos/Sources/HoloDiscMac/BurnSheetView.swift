@@ -1641,7 +1641,7 @@ private extension BurnSheetView {
         return BurnReportButton(
             entry: model.burnHistory.entries.first { $0.id == model.activeHistoryID },
             fallback: progress.compatibilityReport(version: version, speed: speed),
-            failed: progress.stage != .completed, rings: rings
+            failed: progress.stage != .completed, rings: rings, studio: model
         )
     }
 

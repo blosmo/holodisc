@@ -302,7 +302,7 @@ struct ConnectionsSettingsView: View {
         #if HOLODISC_NIGHTLY
         let versionLabel = "v\(nightlyVersionLabel)"
         #else
-        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.3"
+        let shortVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "2.3.4"
         let buildNumber = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "12"
         let versionLabel = "v\(shortVersion) (\(buildNumber))"
         #endif
@@ -633,13 +633,15 @@ struct BurnHistoryView: View {
                     Text(result.reportLabel).tag(Optional(result))
                 }
             }
-            if let feedback = entry.feedback {
+            if entry.feedback == .curved, let print = model.burnedPrints[entry.id] {
+                PrintCheckOffer(print: print, studio: model)
+            } else if let feedback = entry.feedback {
                 Text(feedback.guidance(for: entry.format))
                     .fixedSize(horizontal: false, vertical: true)
                     .foregroundStyle(.secondary)
             }
             HStack {
-                BurnReportButton(entry: entry)
+                BurnReportButton(entry: entry, studio: model)
                 Button(copied == entry.id ? "Copied" : "Copy burn details") {
                     NSPasteboard.general.clearContents()
                     if NSPasteboard.general.setString(entry.report, forType: .string) { copied = entry.id }

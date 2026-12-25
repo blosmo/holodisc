@@ -5716,6 +5716,24 @@ input[type="range"]::-webkit-slider-thumb {
 .setup-disc-hub { fill: #474d5e; }
 .setup-disc-hole { fill: var(--panel); }
 
+.disc-setup.print-check h2 { margin-inline: 40px; }
+.print-check-wide { width: min(760px, 94vw); }
+.print-check-photo { display: block; max-width: 100%; max-height: 46vh; margin: 0 auto 14px; border-radius: 8px; cursor: grab; touch-action: none; }
+.print-check-photo:active { cursor: grabbing; }
+.print-check-photo circle { vector-effect: non-scaling-stroke; }
+.print-check-shade { stroke: #000a; stroke-width: 5; }
+.print-check-ring { stroke: #fff; stroke-width: 2; }
+.disc-setup-center .print-check-size { grid-template-columns: auto 1fr; align-items: center; gap: 12px; max-width: 360px; margin-inline: auto; }
+.print-check-size input { accent-color: var(--accent); }
+.print-check-compare { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 260px); justify-content: center; gap: 14px; margin-bottom: 20px; }
+.print-check-compare figure { margin: 0; }
+.print-check-compare canvas { display: block; width: 100%; border-radius: 50%; background: #0b0d13; }
+.print-check-compare figcaption { margin-top: 8px; font-size: 13px; color: var(--muted); }
+.print-check-offer { display: grid; justify-items: start; gap: 8px; }
+.print-check-turning { animation: print-check-turn 2.4s linear infinite; }
+@keyframes print-check-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .print-check-turning { animation: none; } }
+
 .disc-profiles { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-2); font-size: 13px; }
 .disc-profiles > p { margin: 0; color: var(--muted); }
 .disc-profile { border-bottom: 1px solid var(--border); padding-bottom: 8px; }

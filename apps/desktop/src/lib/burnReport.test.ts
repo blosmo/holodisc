@@ -38,7 +38,7 @@ test("the report distinguishes nominal rates, host throughput and sampled verifi
   expect(text).toContain("Drive rates unavailable");
   expect(text).toContain("2.25 MiB/s");
   expect(shareableBurnDetails(text)).toBe(text);
-  expect(text).toContain(import.meta.env.MODE === "nightly" ? "HoloDisc 2.3.4-nightly" : "HoloDisc 2.3.3");
+  expect(text).toContain(import.meta.env.MODE === "nightly" ? "HoloDisc 2.3.5-nightly" : "HoloDisc 2.3.4");
   expect(text).toContain("Verified sectors: 3/3");
   expect(text).toContain("Visibility must be checked separately");
 });

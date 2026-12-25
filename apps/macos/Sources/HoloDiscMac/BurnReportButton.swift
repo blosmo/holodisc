@@ -10,6 +10,8 @@ struct BurnReportButton: View {
     var failed = false
     var rings = false
     var candidates: [BurnHistory.Entry] = []
+    /// For the print check of this burn.
+    var studio: StudioModel?
     @State private var reviewing = false
 
     var body: some View {
@@ -21,7 +23,7 @@ struct BurnReportButton: View {
         .sheet(isPresented: $reviewing) {
             BurnReportReview(draft: BurnReportDraft(
                 entry: entry, fallback: fallback, failed: failed, rings: rings
-            ), format: entry?.format, candidates: candidates)
+            ), format: entry?.format, candidates: candidates, studio: studio, print: studio?.burnedPrints[entry?.id])
         }
     }
 }
@@ -30,6 +32,8 @@ private struct BurnReportReview: View {
     @State var draft: BurnReportDraft
     let format: DiscFormat?
     let candidates: [BurnHistory.Entry]
+    let studio: StudioModel?
+    let print: BurnedPrint?
     @State private var selection: UUID?
     @State private var openFailed = false
     @Environment(\.dismiss) private var dismiss
@@ -87,7 +91,9 @@ private struct BurnReportReview: View {
                     }
                 }
             }
-            if let feedback = draft.feedback,
+            if draft.feedback == .curved, let studio, let print {
+                PrintCheckOffer(print: print, studio: studio)
+            } else if let feedback = draft.feedback,
                let discFormat = format ?? candidates.first(where: { $0.id == selection })?.format {
                 Text(feedback.guidance(for: discFormat))
                     .foregroundStyle(.secondary)
