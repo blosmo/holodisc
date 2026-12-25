@@ -1,6 +1,8 @@
 import { FirstDiscSetup, needsFirstDiscSetup } from "./components/FirstDiscSetup";
 import { DiscSetup } from "./components/DiscSetup";
 import { activeProfile, useProfileStore } from "./lib/discProfileStore";
+import { saveFile } from "./lib/saveFile";
+import { setupCopy } from "./lib/discSetup";
 import type { DiscProfile } from "@holodisc/optical/discProfiles";
 import { recordBurn } from "./lib/burnHistory";
 import { blankArtwork, imageSpace, sameDisc, storageIssue } from "./lib/burnPreflight";
@@ -1113,14 +1115,11 @@ export function App() {
       wallOverviewSurface.tiles,
     );
     if (!dataUrl) return;
-    const a = document.createElement("a");
-    a.href = dataUrl;
-    a.download = `${(doc.title || "HoloDisc").replace(/[^a-zA-Z0-9_-]+/g, "_")}_${doc.tileGrid.cols}x${doc.tileGrid.rows}_assembly_map.png`;
-    a.click();
-    setStatusNotice({
-      kind: "ok",
-      text: `Exported ${doc.tileGrid.cols}×${doc.tileGrid.rows} wall assembly map PNG.`,
-    });
+    const { cols, rows } = doc.tileGrid;
+    void fetch(dataUrl).then((r) => r.blob())
+      .then((png) => saveFile(png, `${(doc.title || "HoloDisc").replace(/[^a-zA-Z0-9_-]+/g, "_")}_${cols}x${rows}_assembly_map.png`))
+      .then((path) => path && setStatusNotice({ kind: "ok", text: `Saved the ${cols}×${rows} wall assembly map to ${path}.` }))
+      .catch((error) => setStatusNotice({ kind: "error", text: String(error) }));
   }, [wallActive, doc.tileGrid, doc.title, wallOverviewSurface]);
 
   const studioImage = useMemo(() => {
@@ -2049,7 +2048,7 @@ export function App() {
       // Freeze the selected job before any asynchronous drive check. Studio can stay editable.
       let image: StudioImage | null;
       try {
-        image = queued ? queued.job.image : spokes ? imageForSubmission(printDoc, null, true, profile) : direct ?? null;
+        image = queued ? queued.job.image : spokes ? imageForSubmission(discProfile ? { ...printDoc, discProfile } : printDoc, null, true, profile) : direct ?? null;
       } catch (error) {
         setStatusNotice({ kind: "error", text: String(error) });
         if (queued) throw error;
@@ -6590,7 +6589,7 @@ export function App() {
                     <span>Twin ±1 Orders</span>
                   </label>
 
-                  <InspectorField
+                  {discProfile?.format === doc.format ? <p className="burn-caption">{setupCopy.packSetsTrack}</p> : <InspectorField
                     label="Spiral Shear Trim"
                     valueLabel={`${doc.spiralShearTrimDeg >= 0 ? "+" : ""}${doc.spiralShearTrimDeg.toFixed(1)}°`}
                     help="Per-spindle straightness trim compensating radial spiral lean."
@@ -6612,7 +6611,7 @@ export function App() {
                         setDoc((prev) => ({ ...prev, spiralShearTrimDeg: deg }));
                       }}
                     />
-                  </InspectorField>
+                  </InspectorField>}
 
                   <InspectorField
                     label="Burn Span"

@@ -111,6 +111,19 @@ test("spokes, ticks and bounding rings use the Mac dimensions, on the selected m
   assert.equal(cd.span, "halfDisc");
 }, 20_000);
 
+test("test spokes follow the disc pack, like every other burn", async () => {
+  const { hub: _, ...pack } = discLibrary.find((p) => p.id === "library:tyg03")!;
+  const project = { ...createDocumentFromTemplate("starter"), format: "dvdr" as const, mediaPreset: "dvdR47" as const,
+    spiralShearTrimDeg: 20, discProfile: { ...pack, twistDeg: 12 } };
+  const spec = await buildNativeStreamSpec(imageForSubmission(project, null, true)!);
+  assert.equal(spec.dvdStock?.inner, pack.innerMm);
+  assert.ok(spec.dvdStock!.correctionDegPerMm! > 0);
+  assert.equal(spec.dvdEncoding, "balanced-v1");
+  assert.equal(spec.spiralShearTrimDeg, 0);
+  const other = await buildNativeStreamSpec(imageForSubmission({ ...project, format: "bdr", mediaPreset: "cmcmagBA5" }, null, true)!);
+  assert.equal(other.fittedBdStock, undefined);
+}, 20_000);
+
 test("ordinary project image keeps file placement, artwork and trim even after a test job is planned", async () => {
   const doc = { ...createCalibrationDocument({ format: "cdr700", mediaPreset: "cdR700", spiralShearTrimDeg: -3 }),
     title: "MY_PROJECT", span: "full" as const, smartTrimOuterBlank: true };

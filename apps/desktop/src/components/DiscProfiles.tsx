@@ -1,11 +1,14 @@
 import { useRef, useState } from "react";
-import { checkProfile, type DiscProfile, type ProfileFormat } from "@holodisc/optical/discProfiles";
+import { checkProfile, MAX_READ_AHEAD, packSource, withReadAhead, type DiscProfile, type ProfileFormat } from "@holodisc/optical/discProfiles";
 import { chooseDiscProfile, deleteDiscProfile, newProfileId, saveDiscProfile, useProfileStore } from "../lib/discProfileStore";
 import { setupCopy } from "../lib/discSetup";
+import { saveJson } from "../lib/saveFile";
 
 function Editor({ profile, onMeasure }: { profile: DiscProfile; onMeasure: (p: DiscProfile) => void }) {
   const [edit, setEdit] = useState(profile);
   const [deleting, setDeleting] = useState(false);
+  const [failed, setFailed] = useState("");
+  const [savedTo, setSavedTo] = useState("");
   let problem = "";
   try { checkProfile(edit); } catch (error) { problem = (error as Error).message; }
   const changed = JSON.stringify(edit) !== JSON.stringify(profile);
@@ -13,22 +16,29 @@ function Editor({ profile, onMeasure }: { profile: DiscProfile; onMeasure: (p: D
     setEdit({ ...edit, [field]: e.target.valueAsNumber });
   const shown = (value: number) => Number.isFinite(value) ? Number(value.toFixed(2)) : "";
 
-  function share() {
-    const url = URL.createObjectURL(new Blob([JSON.stringify(profile, null, 2)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "disc"}.holodisc-disc.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
+  const share = async () => {
+    setSavedTo("");
+    try {
+      const path = await saveJson(profile, `${profile.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "disc"}.holodisc-disc.json`);
+      setFailed("");
+      if (path) setSavedTo(path);
+    } catch (error) { setFailed(String(error)); }
+  };
 
   return <div className="disc-profile-editor">
+    <p className="disc-profile-source">{packSource(profile)}{profile.source === "measured" && profile.measuredAt ? ` on ${new Date(profile.measuredAt).toLocaleDateString()}` : ""}</p>
     <label>Name<input value={edit.name} maxLength={80} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>
     <details>
       <summary>{setupCopy.adjust}</summary>
       <label>Twist<span className="disc-profile-number"><input type="range" aria-label="Twist slider" min={-45} max={45} step={0.5} value={edit.twistDeg || 0} onChange={number("twistDeg")} />
         <input type="number" aria-label="Twist in degrees" min={-45} max={45} step={0.1} value={shown(edit.twistDeg)} onChange={number("twistDeg")} />°</span></label>
       <small>{setupCopy.twist}</small>
+      {edit.format !== "cdr700" && <>
+        <label>{setupCopy.readAhead}<select value={edit.readAhead ?? 0} onChange={(e) => setEdit(withReadAhead(edit, Number(e.target.value)))}>
+          {Array.from({ length: MAX_READ_AHEAD + 1 }, (_, n) => <option key={n} value={n}>{n === 0 ? "Normal" : n === 1 ? "1 block" : `${n} blocks`}</option>)}
+        </select></label>
+        <small>{setupCopy.readAheadText}</small>
+      </>}
       {edit.format === "cdr700" && <>
         <label className="checkbox-row"><input type="checkbox" checked={edit.plainRing} onChange={(e) => setEdit({ ...edit, plainRing: e.target.checked })} />
           <span>Prevent disconnects</span></label>
@@ -36,18 +46,18 @@ function Editor({ profile, onMeasure }: { profile: DiscProfile; onMeasure: (p: D
       </>}
       <label>Inner edge (mm)<input type="number" step="any" value={shown(edit.innerMm)} onChange={number("innerMm")} /></label>
       <label>Outer edge (mm)<input type="number" step="any" value={shown(edit.outerMm)} onChange={number("outerMm")} /></label>
-      <small>{[edit.mediaId && `Code ${edit.mediaId}`, edit.drive, edit.measuredAt && `measured ${new Date(edit.measuredAt).toLocaleDateString()}`,
-        edit.rmsDeg !== undefined && `±${edit.rmsDeg.toFixed(1)}°`].filter(Boolean).join(" · ")}</small>
+      <small>{[edit.mediaId && `Code ${edit.mediaId}`, edit.rmsDeg !== undefined && `±${edit.rmsDeg.toFixed(1)}°`].filter(Boolean).join(" · ")}</small>
     </details>
-    {problem && <p role="alert">{problem}</p>}
+    {(problem || failed) && <p role="alert">{problem || failed}</p>}
     <div className="disc-profile-actions">
       <button type="button" className="btn btn-compact btn-primary" disabled={!changed || !!problem} onClick={() => saveDiscProfile(edit)}>Save changes</button>
       <button type="button" className="btn btn-compact" onClick={() => onMeasure(profile)}>Measure again</button>
-      <button type="button" className="btn btn-compact" onClick={share}>Export</button>
+      <button type="button" className="btn btn-compact" onClick={() => void share()}>Export…</button>
       {deleting
         ? <button type="button" className="btn btn-compact btn-danger" onClick={() => deleteDiscProfile(profile.id)}>Delete this pack?</button>
         : <button type="button" className="btn btn-compact" onClick={() => setDeleting(true)}>Delete</button>}
     </div>
+    {savedTo && <p role="status">Pack saved to {savedTo}</p>}
   </div>;
 }
 

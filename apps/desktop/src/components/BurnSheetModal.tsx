@@ -4,6 +4,7 @@ import { blankArtwork, stagingBytes, storageIssue } from "../lib/burnPreflight";
 import type { DiscProfile } from "@holodisc/optical/discProfiles";
 import { DiscProfilePicker } from "./DiscProfiles";
 import { MediaStock } from "./MediaStock";
+import { setupCopy } from "../lib/discSetup";
 import { burnReport, compatibilityUrl, discAdvice, dvdCloseFailed } from "../lib/burnReport";
 import { blankForJob, effectiveWriteSpeed, writeSpeedOptions, type PrintQueueControls } from "../lib/printQueue";
 import { guidedTestPlan } from "../lib/guidedTest";
@@ -943,10 +944,10 @@ export function BurnSheetModal({
                     <div className="field-header">
                       <span>Spiral Straightness Trim</span>
                       <strong style={{ fontVariantNumeric: "tabular-nums" }}>
-                        {spiralShearTrimDeg >= 0 ? `+${spiralShearTrimDeg}°` : `${spiralShearTrimDeg}°`}
+                        {discProfile ? discProfile.name : spiralShearTrimDeg >= 0 ? `+${spiralShearTrimDeg}°` : `${spiralShearTrimDeg}°`}
                       </strong>
                     </div>
-                    <input
+                    {discProfile ? <div className="burn-caption">{setupCopy.packSetsTrack}</div> : <input
                       type="range"
                       min={Math.min(-45, profile?.spiralShearTrimDeg ?? 0)}
                       max={Math.max(45, profile?.spiralShearTrimDeg ?? 0)}
@@ -955,7 +956,7 @@ export function BurnSheetModal({
                       aria-label="Spiral Straightness Trim"
                       disabled={!!profile}
                       onChange={(e) => onSpiralShearChange(Number(e.target.value))}
-                    />
+                    />}
                   </div>
                   {onBurnCalibrationRing && spokeProblem && <span className="burn-caption">{spokeProblem}</span>}
                   {onBurnCalibrationRing && (
@@ -965,7 +966,7 @@ export function BurnSheetModal({
                     </div>
                   )}
                   <div className="burn-cal-btns">
-                    {!profile && spiralShearTrimDeg !== 0 && (
+                    {!profile && !discProfile && spiralShearTrimDeg !== 0 && (
                       <button
                         type="button"
                         className="btn btn-compact"

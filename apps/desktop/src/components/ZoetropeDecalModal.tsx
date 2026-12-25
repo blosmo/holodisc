@@ -12,6 +12,7 @@ import {
   EXTENDED_SHAPES,
   type ExtendedShapeId,
 } from "../lib/opticalParity";
+import { saveFile } from "../lib/saveFile";
 import type { StudioDocument } from "../lib/studioTypes";
 import {
   IconClose,
@@ -892,17 +893,6 @@ function escapeXml(str: string): string {
     .replace(/'/g, "&apos;");
 }
 
-function triggerDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
-}
-
 export function ZoetropeDecalModal({
   open,
   document: activeDoc,
@@ -1307,39 +1297,39 @@ export function ZoetropeDecalModal({
     [renderConfig, importedFrames, activeDoc],
   );
 
+  const exportFile = useCallback(async (blob: Blob, name: string, what: string) => {
+    let text: string;
+    try {
+      const path = await saveFile(blob, name);
+      if (!path) return;
+      text = `Exported ${what} to ${path}`;
+    } catch (error) { text = String(error); }
+    setFeedback(text);
+    onStatusMessage?.(text);
+  }, [onStatusMessage]);
+
   const handleExportPng600 = useCallback(() => {
     const c = renderExportDiscCanvas(DIRECT_DISC_600_DPI_PX);
     c.toBlob((blob) => {
       if (!blob) return;
-      const filename = `${suggestedSlug}-600dpi.png`;
-      triggerDownload(blob, filename);
-      const msg = `Exported 600 DPI PNG (${DIRECT_DISC_600_DPI_PX}×${DIRECT_DISC_600_DPI_PX} px)`;
-      setFeedback(msg);
-      onStatusMessage?.(msg);
+      void exportFile(blob, `${suggestedSlug}-600dpi.png`, `600 DPI PNG (${DIRECT_DISC_600_DPI_PX}×${DIRECT_DISC_600_DPI_PX} px)`);
     }, "image/png");
-  }, [renderExportDiscCanvas, suggestedSlug, onStatusMessage]);
+  }, [renderExportDiscCanvas, suggestedSlug, exportFile]);
 
   const handleExportSvg = useCallback(() => {
     const c = renderExportDiscCanvas(1600);
     const pngUrl = c.toDataURL("image/png");
     const svg = buildOneToOneSvgString(renderConfig, pngUrl);
-    const filename = `${suggestedSlug}-1to1.svg`;
-    triggerDownload(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), filename);
-    const msg = `Exported 1:1 SVG (120×120 mm): ${filename}`;
-    setFeedback(msg);
-    onStatusMessage?.(msg);
-  }, [renderExportDiscCanvas, renderConfig, suggestedSlug, onStatusMessage]);
+    void exportFile(new Blob([svg], { type: "image/svg+xml;charset=utf-8" }), `${suggestedSlug}-1to1.svg`, "1:1 SVG (120×120 mm)");
+  }, [renderExportDiscCanvas, renderConfig, suggestedSlug, exportFile]);
 
   const handleExportPrintableHtml = useCallback(() => {
     const c = renderExportDiscCanvas(1800);
     const pngUrl = c.toDataURL("image/png");
     const html = buildPrintableSheetHtml(renderConfig, pngUrl);
-    const filename = `${suggestedSlug}-print-1to1.html`;
-    triggerDownload(new Blob([html], { type: "text/html;charset=utf-8" }), filename);
-    const msg = `Exported 1:1 Printable PDF/HTML sheet (${paperSize === "a4" ? "A4" : "US Letter"})`;
-    setFeedback(msg);
-    onStatusMessage?.(msg);
-  }, [renderExportDiscCanvas, renderConfig, suggestedSlug, paperSize, onStatusMessage]);
+    void exportFile(new Blob([html], { type: "text/html;charset=utf-8" }), `${suggestedSlug}-print-1to1.html`,
+      `1:1 Printable PDF/HTML sheet (${paperSize === "a4" ? "A4" : "US Letter"})`);
+  }, [renderExportDiscCanvas, renderConfig, suggestedSlug, paperSize, exportFile]);
 
   const handlePrint1To1 = useCallback(() => {
     const c = renderExportDiscCanvas(1800);

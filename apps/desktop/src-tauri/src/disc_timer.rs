@@ -1,7 +1,7 @@
 //! Times single-sector reads for disc setup. The shared TypeScript in
 //! `src/bd/discTiming.ts` picks every sector; this file never writes.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
@@ -9,6 +9,8 @@ use crate::mmc::{self, Opcode};
 use crate::transport::{MmcTransport, TransferDirection};
 
 const MAX_READS: usize = 256;
+/// A healthy step takes a few seconds. Without a limit, 49 reads could wait 15 s each.
+const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,14 +116,24 @@ pub fn set_read_speed(t: &mut dyn MmcTransport, kbps: u16) {
     let _ = t.execute(&cdb, TransferDirection::None, None, 10_000);
 }
 
-/// Completion time of each read in ms, or `None` when the read failed.
+/// Completion time of each read in ms, or `None` when the read failed or the step ran out of time.
 pub fn timed_reads(t: &mut dyn MmcTransport, lbas: &[u32], origin: Instant) -> Result<Vec<Option<f64>>, String> {
+    timed_reads_within(t, lbas, origin, STEP_LIMIT)
+}
+
+fn timed_reads_within(
+    t: &mut dyn MmcTransport, lbas: &[u32], origin: Instant, limit: Duration,
+) -> Result<Vec<Option<f64>>, String> {
     if lbas.len() > MAX_READS {
         return Err("Too many reads in one step.".into());
     }
     let mut sector = vec![0u8; mmc::BYTES_PER_SECTOR];
     let mut times = Vec::with_capacity(lbas.len());
+    let started = Instant::now();
     for &lba in lbas {
+        if started.elapsed() >= limit {
+            break;
+        }
         let r = t.execute(&mmc::read12_uncached(lba), TransferDirection::Read, Some(&mut sector), 15_000);
         let done = origin.elapsed().as_secs_f64() * 1000.0;
         if let Some(error) = r.transport_error {
@@ -129,6 +141,7 @@ pub fn timed_reads(t: &mut dyn MmcTransport, lbas: &[u32], origin: Instant) -> R
         }
         times.push(r.ok.then_some(done));
     }
+    times.resize(lbas.len(), None);
     Ok(times)
 }
 
@@ -178,6 +191,14 @@ mod tests {
             assert!(matches!(cdb[0], 0x00 | 0x12 | 0x25 | 0x43 | 0x46 | 0x51 | 0xA8 | 0xBB), "{cdb:02x?}");
         }
         assert!(timed_reads(&mut t, &[0; 257], Instant::now()).is_err());
+    }
+
+    #[test]
+    fn a_slow_drive_cannot_hold_one_step_forever() {
+        let mut t = Recorder::default();
+        let times = timed_reads_within(&mut t, &[1, 2, 3], Instant::now(), Duration::ZERO).unwrap();
+        assert_eq!(times, [None; 3]);
+        assert!(t.log.is_empty());
     }
 
     #[test]

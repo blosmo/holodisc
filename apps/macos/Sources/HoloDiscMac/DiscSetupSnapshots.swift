@@ -113,7 +113,22 @@ extension StudioSnapshotQA {
         setup.showForSnapshot(.choose)
         setup.showProducts()
         await save("10-products")
+        // Without a disc the list holds every type, so it has a filter.
+        DiscSetupModel.hasDrive = false
+        guard setup.canFilterProducts else { return fail("The product list has no filter") }
+        setup.type = .dvd
+        guard !setup.products.isEmpty, setup.products.allSatisfy({ $0.profile.format == .dvd }) else { return fail("The filter shows another type") }
+        await save("10b-products-dvd-filter")
+        DiscSetupModel.hasDrive = true
+        setup.type = nil
+        guard !setup.canFilterProducts else { return fail("A known disc still has a filter") }
+        let slow = DiscTimingLog(
+            disc: .init(format: .cd, kind: "CD-R", mediaId: nil, drive: "HOLODISC Simulated CD", readable: 350_000, capacity: 359_844),
+            steps: [.speed(kBps: 2822)], error: DiscTimingError.failed(code: "slow", message: ""))
+        setup.showForSnapshot(.problem(DiscSetupCopy.tooSlow, useList: true), log: slow)
+        await save("10c-drive-too-slow")
         setup.goBack()
+        guard await wait(10, { setup.state == .blank }) else { return fail("Back left no usable screen") }
 
         setup.burnTestDisc()
         guard await wait(120, { (setup.burnProgress?.fraction ?? 0) >= half || !setup.isWorking }), setup.isWorking else {
@@ -164,13 +179,16 @@ extension StudioSnapshotQA {
         model.showBurnSheet = false
         try? await Task.sleep(for: .milliseconds(600))
 
-        let settings = NSWindow(contentViewController: NSHostingController(
-            rootView: ConnectionsSettingsView(model: model, initialCategory: .discProfiles, expandedDiscProfile: saved.id)))
-        settings.title = DiscSetupCopy.packs
-        settings.isReleasedWhenClosed = false
-        settings.makeKeyAndOrderFront(nil)
-        await save("21-settings-disc-packs", of: settings)
-        settings.close()
+        func saveSettings(_ name: String, _ pack: DiscProfile) async {
+            let settings = NSWindow(contentViewController: NSHostingController(
+                rootView: ConnectionsSettingsView(model: model, initialCategory: .discProfiles, expandedDiscProfile: pack.id)))
+            settings.title = DiscSetupCopy.packs
+            settings.isReleasedWhenClosed = false
+            settings.makeKeyAndOrderFront(nil)
+            await save(name, of: settings)
+            settings.close()
+        }
+        await saveSettings("21-settings-disc-packs", saved)
 
         model.status = nil
         model.setMediaPreset(.dvdR47)
@@ -236,12 +254,21 @@ extension StudioSnapshotQA {
             await save(String(format: "%02d-%@-ready", number + 8, name))
             setup.close()
             try? await Task.sleep(for: .milliseconds(600))
+            DiscProfileEditor.startsAdjusting = true
+            await saveSettings(String(format: "%02d-%@-adjust", number + 9, name), measured)
+            DiscProfileEditor.startsAdjusting = false
             print("[QA] \(name) setup finished: \(measured.name), code \(measured.mediaId), ±\(measured.rmsDeg ?? 0)°")
             return true
         }
         for (number, format, drive) in [(23, DiscProfile.Format.dvd, OpticalDrive.virtualDVDDryRun), (41, .bd, .virtualDryRun)] {
             guard await setUp(format, drive, from: number, pack: saved) else { return false }
         }
+        guard var picked = DiscProfile.library.first(where: { $0.id == "library:verbatim-dvd-r-azo-43533" }) else {
+            return fail("The list has no Verbatim DVD-R")
+        }
+        picked.id = "picked"
+        do { try model.saveDiscProfile(picked) } catch { return fail(error.localizedDescription) }
+        await saveSettings("60-settings-picked-pack", picked)
         print("[QA] Disc setup finished: \(saved.name), ±\(saved.rmsDeg ?? 0)°")
         return true
     }

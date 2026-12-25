@@ -29,7 +29,9 @@ struct DiscSetupSheet: View {
                         centered(DiscSetupCopy.ready(pack.format), DiscSetupCopy.saved(pack.name)) { symbol("checkmark.circle") }
                     }
                 case .problem(let text, _):
-                    centered(DiscSetupCopy.problemTitle, text) { symbol("exclamationmark.triangle", tint: Theme.warn) }
+                    centered(DiscSetupCopy.problemTitle, text) { symbol("exclamationmark.triangle", tint: Theme.warn) } detail: {
+                        if setup.timingLog != nil { timingLog }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -86,6 +88,15 @@ struct DiscSetupSheet: View {
                 .controlSize(.large)
                 .focused($focus, equals: .search)
                 .onAppear { focus = .search }
+            if setup.canFilterProducts {
+                Picker(DiscSetupCopy.discType, selection: $setup.type) {
+                    Text(DiscSetupCopy.allTypes).tag(DiscProfile.Format?.none)
+                    ForEach(DiscProfile.Format.allCases, id: \.self) { Text(DiscSetupCopy.type($0)).tag(Optional($0)) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .accessibilityLabel(DiscSetupCopy.discType)
+            }
             let listed = setup.products
             ScrollView {
                 LazyVStack(spacing: 6) {
@@ -171,6 +182,16 @@ struct DiscSetupSheet: View {
                                readback: burning ? nil : picture.rings == nil ? .plain : .field)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private var timingLog: some View {
+        VStack(spacing: 10) {
+            Text(DiscSetupCopy.logHint).foregroundStyle(.secondary)
+            Button(DiscSetupCopy.saveLog, action: setup.saveTimingLog)
+            if let text = setup.issue { Text(text).foregroundStyle(Theme.warn) }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: Buttons

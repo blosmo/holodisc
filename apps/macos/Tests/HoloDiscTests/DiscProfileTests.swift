@@ -46,6 +46,46 @@ struct DiscProfileTests {
         let hashes: [String: String]
     }
 
+    /// The numbers come from `withReadAhead` in `discProfiles.ts`.
+    @Test(arguments: [("tyg03", 1, 23.9336854567924, 57.98698857075638), ("tyg03", 3, 23.932875642789107, 57.98665346956314),
+                      ("bd-r-ritek-10x", 1, 23.988068759949407, 58.02317173698307),
+                      ("bd-r-ritek-10x", 3, 23.987764167516975, 58.02304574874769)])
+    func aDriveDelayMovesBothEdges(_ slug: String, _ blocks: Int, _ inner: Double, _ outer: Double) throws {
+        let pack = try product(slug), moved = try pack.withReadAhead(blocks)
+        #expect(abs(moved.innerMm - inner) < 1e-9 && abs(moved.outerMm - outer) < 1e-9)
+        #expect(moved.readAhead == blocks)
+        #expect(try DiscProfile.importing(moved.exported()) == moved, "the exact edges survive a file")
+        let back = try moved.withReadAhead(0)
+        #expect(back.readAhead == nil && abs(back.innerMm - pack.innerMm) < 1e-6 && abs(back.outerMm - pack.outerMm) < 1e-6)
+        #expect(try moved.withReadAhead(blocks) == moved)
+    }
+
+    @Test func dropsADriveDelayThatCannotBeRight() throws {
+        func read(_ slug: String, _ value: Any) throws -> DiscProfile {
+            var object = try #require(JSONSerialization.jsonObject(with: product(slug).exported()) as? [String: Any])
+            #expect(object["readAhead"] == nil)
+            object["readAhead"] = value
+            return try DiscProfile.importing(JSONSerialization.data(withJSONObject: object))
+        }
+        #expect(try read("tyg03", 2).readAhead == 2)
+        for value in [0, 4, -1, 1.5, "1"] as [Any] { #expect(try read("tyg03", value).readAhead == nil, "\(value)") }
+        #expect(try read("maxell-cd-r-700", 1).readAhead == nil)
+        #expect(try product("maxell-cd-r-700").withReadAhead(1) == product("maxell-cd-r-700"))
+    }
+
+    @Test func theProductListFiltersByDiscType() {
+        let all = DiscProfile.library(kind: nil, type: nil)
+        #expect(all.count == DiscProfile.library.count && Set(all.map(\.format)) == Set(DiscProfile.Format.allCases))
+        let parts = DiscProfile.Format.allCases.map { DiscProfile.library(kind: nil, type: $0) }
+        for (format, part) in zip(DiscProfile.Format.allCases, parts) { #expect(!part.isEmpty && part.allSatisfy { $0.format == format }) }
+        #expect(parts.joined().count == all.count)
+        let found = DiscProfile.library(kind: nil, type: .dvd, search: " verbatim ")
+        #expect(!found.isEmpty && found.allSatisfy { $0.format == .dvd && $0.name.localizedCaseInsensitiveContains("verbatim") })
+        // The disc in the drive decides. A type chosen before cannot empty the list.
+        let known = DiscProfile.library(kind: "DVD-R", type: .bd)
+        #expect(!known.isEmpty && known.allSatisfy { $0.kind == "DVD-R" })
+    }
+
     @Test func matchesTheFileEveryPlatformIsTestedAgainst() throws {
         let cases = try JSONDecoder().decode([Golden].self, from: Data(contentsOf: goldenURL))
         #expect(cases.map(\.profile.format) == [.cd, .dvd, .bd])
@@ -246,6 +286,33 @@ struct DiscProfileTests {
         }
         // An unknown track gets the plain name, whatever the code says.
         #expect(try DiscProfile.pack(for: realDVD(says: "TYG03", outer: 57.9), blankCode: nil, again: nil).name == "DVD-R pack")
+    }
+
+    /// hp DVDRAM GT50N, Verbatim DVD-R (MCC 03RG20), 2026-12-24. The same numbers as in `discTiming.test.ts`.
+    @Test func correctsThePackARealLateDriveMeasured() throws {
+        let result = DiscTimingResult(
+            fit: .init(sectors: 2_297_888, sectorLengthMm: 5.1571104, inner: 23.99176231991555, outer: 57.9649516567917,
+                       pitch: [-0.0003491557901822655, 0.0007856357416431459, -0.0005362009222763715]),
+            rmsDeg: 1.41, positions: 28, kBps: 5540)
+        let pack = try DiscProfile.measured(name: "a", format: .dvd, kind: "DVD-R", mediaId: nil,
+                                            drive: "hp DVDRAM GT50N", result: result)
+        #expect(pack.readAhead == 1)
+        #expect(try pack.productWithSameTrack(within: 5)?.mediaId == "MCC 03RG20")
+        #expect(try pack.withReadAhead(0).productWithSameTrack() == nil)
+        // A drive that answers in time keeps its edges.
+        #expect(try DiscProfile.pack(for: realDVD(says: nil), blankCode: nil, again: nil).readAhead == nil)
+    }
+
+    @Test func aPickedPackRemembersItsProduct() throws {
+        for stock in DiscProfile.library {
+            var pack = try stock.withReadAhead(1)
+            pack.id = "mine"
+            pack.name = "Shelf"
+            pack.twistDeg = 3
+            #expect(pack.pickedProduct?.name == stock.name)
+            pack.source = .measured
+            #expect(pack.pickedProduct == nil)
+        }
     }
 
     @Test func aDVDPackKeepsTheCodeOfItsBlank() throws {

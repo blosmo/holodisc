@@ -5695,6 +5695,8 @@ input[type="range"]::-webkit-slider-thumb {
   width: 100%; min-height: 36px; padding: 6px 10px; font: inherit; color: var(--text);
   background: var(--surface-input); border: 1px solid var(--border-strong); border-radius: var(--radius-control);
 }
+.disc-setup-types { margin-top: 10px; }
+.disc-setup-types .mac-seg-btn { height: 30px; font-size: 13px; }
 .disc-setup-center { text-align: center; }
 .disc-setup-center h2 { margin: 14px 0 8px; }
 .disc-setup-center p { max-width: 40ch; margin-inline: auto; }
@@ -5720,7 +5722,8 @@ input[type="range"]::-webkit-slider-thumb {
 .disc-profile-editor details { display: grid; }
 .disc-profile-editor details label { margin: 8px 0; }
 .disc-profile-editor summary { cursor: pointer; padding: 4px 0; }
-.disc-profile-editor p { margin: 0; }
+.disc-profile-editor p { margin: 0; overflow-wrap: anywhere; }
+.disc-profile-source { color: var(--muted); }
 .disc-profile-number { display: flex; align-items: center; gap: 10px; }
 .disc-profile-number input[type=range] { flex: 1; accent-color: var(--accent); }
 .disc-profile-number input[type=number] { width: 84px !important; }

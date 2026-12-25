@@ -11,6 +11,7 @@ import {
   type SymmetryMode,
 } from "../lib/studioTypes";
 import { IconArrowUp, IconClose, IconSettings, IconSparkles } from "./Icons";
+import { askAgentModel } from "../lib/agentModels";
 import { loadReviewCouncilPrefs, loadStoredApiKeys, redactSecret } from "./SettingsModal";
 
 export interface DesignAgentProposal {
@@ -544,57 +545,8 @@ async function requestAiBlueprint(
   const contextLine = `Current disc: title="${doc.title}", format=${doc.format}, renderStyle=${doc.renderStyle}, layers=${doc.layers.length}. User request: ${userPrompt}`;
   let rawText = "";
 
-  if (provider === "openai") {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.4,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: contextLine },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(redactSecret(`OpenAI returned ${res.status}: ${txt.slice(0, 160)}`, apiKey));
-    }
-    const json = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>;
-    };
-    rawText = json.choices?.[0]?.message?.content ?? "";
-  } else if (provider === "anthropic") {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      signal,
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-5",
-        max_tokens: 900,
-        system: SYSTEM_PROMPT,
-        messages: [{ role: "user", content: contextLine }],
-      }),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(redactSecret(`Anthropic returned ${res.status}: ${txt.slice(0, 160)}`, apiKey));
-    }
-    const json = (await res.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
-    };
-    rawText = json.content?.find((c) => c.type === "text")?.text ?? "";
+  if (provider !== "gemini") {
+    rawText = await askAgentModel({ provider, apiKey, system: SYSTEM_PROMPT, messages: [{ role: "user", content: contextLine }], signal });
   } else {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {

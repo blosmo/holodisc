@@ -2,6 +2,19 @@
 
 All notable changes to HoloDisc are documented in this file. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [2.3.2] - 2026-12-25
+
+- **Twisted pictures** — Some drives answer one block of data late. We saw this with an hp GT50N. A DVD pack measured in that drive swirled the picture around the hub. HoloDisc now corrects a DVD or Blu-ray pack while it measures, if it knows your discs. For other discs, or a pack you measured before, set **Drive delay** in the pack’s settings. We haven’t burned a disc with a corrected pack yet.
+- **Measuring** — HoloDisc now stops with a clear message when a drive reads too slowly to measure a disc. You can save a timing log and send it to us.
+- **Partly filled discs** — HoloDisc no longer measures a disc that is less than 80% full, because the result could twist your picture. Use a full disc, or burn a test disc.
+- **Choose from the list** — You can now filter the list by CD, DVD or Blu-ray.
+- **Disc packs** — A pack now shows where it came from: the drive that measured it, or the product you picked.
+- **Windows and Linux** — Export now asks where to save the file and shows where it went. Before, Windows put it in Downloads without telling you.
+- **Windows and Linux** — Test spokes now use your disc pack. The trim slider no longer shows when a pack is chosen, because it had no effect.
+- **AI models** — Choose Astra 6.3, Opus 5.6 or Sonnet 5.6 in Settings. On Windows and Linux, Claude works again. The old model had been switched off.
+
 ## [2.3.1] - 2026-12-24
 
 - **Every disc type** — HoloDisc now measures DVDs and Blu-rays the same way it measures CDs. Burn one test disc. Let your drive measure it. Use the result for the whole pack.

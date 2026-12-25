@@ -43,7 +43,7 @@ public struct DiscTimingResult: Codable, Sendable, Equatable {
 }
 
 public enum DiscTimingError: Error, LocalizedError, Equatable {
-    /// The shared measuring code gave up. `code` is one of its five reasons.
+    /// The shared measuring code gave up. `code` is one of its six reasons.
     case failed(code: String, message: String)
     case blankDisc
     case unsupportedDisc(String)
@@ -149,13 +149,77 @@ final class ReadOnlyTransport: MMCTransport {
 }
 
 /// What the drive says about a finished disc, before the first timed read.
-public struct FinishedDisc: Sendable, Equatable {
+public struct FinishedDisc: Sendable, Equatable, Encodable {
     public var format: DiscProfile.Format
     public var kind: String
     public var mediaId: String?
     public var drive: String
     public var readable: Int
     public var capacity: Int
+
+    public init(format: DiscProfile.Format, kind: String, mediaId: String?, drive: String, readable: Int, capacity: Int) {
+        (self.format, self.kind, self.mediaId) = (format, kind, mediaId)
+        (self.drive, self.readable, self.capacity) = (drive, readable, capacity)
+    }
+
+    private enum Key: CodingKey { case format, kind, mediaId, drive, readable, capacity }
+    /// A disc without a code says `null`, as on Windows and Linux.
+    public func encode(to encoder: Encoder) throws {
+        var fields = encoder.container(keyedBy: Key.self)
+        try fields.encode(format, forKey: .format)
+        try fields.encode(kind, forKey: .kind)
+        try fields.encode(mediaId, forKey: .mediaId)
+        try fields.encode(drive, forKey: .drive)
+        try fields.encode(readable, forKey: .readable)
+        try fields.encode(capacity, forKey: .capacity)
+    }
+}
+
+/// One failed measurement for a bug report. It holds no serial number, no name and no path, and it stays
+/// in memory until the person saves it. The same shape as `TimingLog` in `desktop/src/lib/discSetup.ts`.
+public struct DiscTimingLog: Sendable, Encodable {
+    public enum Step: Sendable, Equatable, Encodable {
+        case speed(kBps: UInt32)
+        /// Milliseconds for each read. Nil marks a read that failed or was left out.
+        case read(lbas: [UInt32], ms: [Double?])
+
+        private enum Key: CodingKey { case kBps, lbas, ms }
+        public func encode(to encoder: Encoder) throws {
+            var fields = encoder.container(keyedBy: Key.self)
+            switch self {
+            case .speed(let kBps): try fields.encode(kBps, forKey: .kBps)
+            case .read(let lbas, let ms):
+                try fields.encode(lbas, forKey: .lbas)
+                try fields.encode(ms, forKey: .ms)
+            }
+        }
+    }
+    public struct Problem: Sendable, Equatable, Encodable {
+        public var code: String
+        public var message: String
+    }
+
+    public var holodisc = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
+    public var system = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+    public var disc: FinishedDisc
+    public var steps: [Step]
+    public var error: Problem
+
+    public init(disc: FinishedDisc, steps: [Step], error: Error) {
+        self.disc = disc
+        self.steps = steps
+        self.error = if case .failed(let code, let message) = error as? DiscTimingError {
+            Problem(code: code, message: message)
+        } else {
+            Problem(code: "drive", message: error.localizedDescription)
+        }
+    }
+
+    public func exported() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return try encoder.encode(self)
+    }
 }
 
 /// Times about a thousand single-sector reads and turns them into a spiral. See `docs/DISC_SETUP.md`.
@@ -165,6 +229,8 @@ struct DiscTimer {
     var clock: () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
     var isCancelled: @Sendable () -> Bool = { Task.isCancelled }
     var pollInterval: TimeInterval = 0.25
+    /// Milliseconds before one step ends. A healthy step takes a few seconds.
+    var stepLimit = 30_000.0
     /// The disc types a measurement may start for.
     var ready = DiscProfile.Format.measurementReady
 
@@ -248,7 +314,8 @@ struct DiscTimer {
         try? session.read("READ DISC STRUCTURE \(name)", cdb, length: length, minimumLength: 4)
     }
 
-    func measure(_ options: DiscTimingOptions, progress: (Double) -> Void = { _ in }) throws -> DiscTimingResult {
+    func measure(_ options: DiscTimingOptions, progress: (Double) -> Void = { _ in },
+                 record: (DiscTimingLog.Step) -> Void = { _ in }) throws -> DiscTimingResult {
         let script = try DiscTimingScript()
         var sector = [UInt8](repeating: 0, count: BD.bytesPerSector)
         defer {
@@ -268,6 +335,7 @@ struct DiscTimer {
                 // A drive may refuse a speed. The shared code notices from the timing.
                 _ = transport.execute(MMCCDB.setCDSpeed(readKBs: kBps), direction: .none, buffer: nil,
                                       timeoutMs: BurnSession.shortTimeout)
+                record(.speed(kBps: kBps))
                 step = try script.next([])
             case .read(let lbas, let fraction):
                 progress(fraction)
@@ -275,14 +343,16 @@ struct DiscTimer {
                 let commands = lbas.map(MMCCDB.timedRead(lba:))
                 var times = [Double?](repeating: nil, count: commands.count)
                 var last = SCSIResult.good
+                let started = clock()
                 sector.withUnsafeMutableBytes { buffer in
-                    for i in commands.indices {
+                    for i in commands.indices where clock() - started < stepLimit {
                         last = transport.execute(commands[i], direction: .read, buffer: buffer,
                                                  timeoutMs: BurnSession.shortTimeout)
                         let now = clock()
                         if last.ok { times[i] = now }
                     }
                 }
+                record(.read(lbas: lbas, ms: times))
                 if last.sense?.asc == 0x3A { throw BurnError.noMedium }
                 if last.ioReturn != 0, times.allSatisfy({ $0 == nil }) {
                     throw BurnError.command("READ(12)", BurnSession.describe(last))

@@ -75,13 +75,13 @@ public enum AgentSubscriptionProvider: String, CaseIterable, Identifiable, Codab
             [
                 ("", "Auto"),
                 ("gpt-6.2-sol", "Sol 6.2"),
-                ("gpt-6.2-astra", "Astra 6.2"),
+                ("gpt-6.3-astra", "Astra 6.3"),
             ]
         case .claude:
             [
                 ("", "Auto"),
-                ("claude-sonnet-5-5", "Sonnet 5.5"),
-                ("claude-opus-5-5", "Opus 5.5"),
+                ("claude-sonnet-5-6", "Sonnet 5.6"),
+                ("claude-opus-5-6", "Opus 5.6"),
                 ("claude-fable-5-2", "Fable 5.2"),
             ]
         }
@@ -96,9 +96,9 @@ public enum AgentSubscriptionProvider: String, CaseIterable, Identifiable, Codab
         case (.antigravity, let s) where s.contains("neon"): return "gemini-4-neon"
         case (.antigravity, let s) where s.contains("hydrogen"): return "gemini-4-hydrogen"
         case (.codex, let s) where s.contains("sol"): return "gpt-6.2-sol"
-        case (.codex, let s) where s.contains("astra"): return "gpt-6.2-astra"
-        case (.claude, let s) where s.contains("sonnet"): return "claude-sonnet-5-5"
-        case (.claude, let s) where s.contains("opus"): return "claude-opus-5-5"
+        case (.codex, let s) where s.contains("astra"): return "gpt-6.3-astra"
+        case (.claude, let s) where s.contains("sonnet"): return "claude-sonnet-5-6"
+        case (.claude, let s) where s.contains("opus"): return "claude-opus-5-6"
         case (.claude, let s) where s.contains("fable"): return "claude-fable-5-2"
         default: return ""
         }
@@ -218,7 +218,15 @@ public final class AgentSubscriptionStore: Sendable {
         guard case .loaded(let decoded) = AtomicSecureFile.readJSON([String: AgentSubscriptionConfig].self, from: url) else {
             return [:]
         }
-        return decoded
+        // A saved version that is no longer offered moves to the current one. An alias such as "opus" has no version.
+        return Dictionary(uniqueKeysWithValues: decoded.map { key, saved in
+            var config = saved
+            if saved.modelOverride.contains(where: \.isNumber),
+               let current = AgentSubscriptionProvider(rawValue: key)?.normalizedModelOverride(saved.modelOverride), !current.isEmpty {
+                config.modelOverride = current
+            }
+            return (key, config)
+        })
     }
 }
 

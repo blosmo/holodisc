@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import HoloDiscCore
 import Observation
 
@@ -24,11 +24,15 @@ final class DiscSetupModel: Identifiable {
     let again: DiscProfile?
     private(set) var step: Step = .choose
     private(set) var isStopping = false
-    /// Why the product could not be saved.
+    /// Why the product or the timing log could not be saved.
     private(set) var issue: String?
     /// The pack, saved as soon as the drive has measured it. Closing the app never loses a test disc.
     private(set) var saved: DiscProfile?
     var search = ""
+    /// The filter of the product list. Nil shows every type.
+    var type: DiscProfile.Format?
+    /// The failed measurement, for a bug report.
+    private(set) var timingLog: DiscTimingLog?
 
     /// The disc in the drive as the laser view draws it.
     struct Picture {
@@ -70,6 +74,7 @@ final class DiscSetupModel: Identifiable {
     }
 
     var drive: OpticalDrive? {
+        guard Self.hasDrive else { return nil }
         let selected = studio.selectedDrive
         return !selected.isVirtual || StudioModel.usesVirtualDrivesOnly ? selected : nil
     }
@@ -79,6 +84,8 @@ final class DiscSetupModel: Identifiable {
     var format: DiscProfile.Format? { probe.flatMap(DiscProfile.Format.init(setup:)) }
     /// The disc types the app measures. Only the screenshot run changes it.
     static var measured = DiscProfile.Format.measurementReady
+    /// Only the screenshot run turns this off, for the list without a disc.
+    static var hasDrive = true
 
     /// What the person sees while setup looks for a new disc by itself.
     private var shown: DiscSetupState?
@@ -195,6 +202,7 @@ final class DiscSetupModel: Identifiable {
                        _ run: @escaping @Sendable (@escaping Report) async throws -> OpticalBurner.DiscMeasurement) {
         guard job == nil else { return }
         wrote = false
+        timingLog = nil
         isStopping = false
         step = .working(work)
         let (updates, feed) = AsyncStream.makeStream(of: OpticalBurner.DiscSetupProgress.self)
@@ -231,6 +239,7 @@ final class DiscSetupModel: Identifiable {
                 step = .working(.measuring)
             }
             measured = min(1, max(0, fraction))
+        case .failed(let log): timingLog = log
         }
     }
 
@@ -254,8 +263,11 @@ final class DiscSetupModel: Identifiable {
         }
         switch error as? DiscTimingError {
         case .failed(let code, _):
-            return code == "unreadable" ? .problem(DiscSetupCopy.tooShort, useList: false)
-                : .problem(DiscSetupCopy.cannotMeasure, useList: true)
+            return switch code {
+            case "unreadable": .problem(DiscSetupCopy.tooShort, useList: false)
+            case "slow": .problem(DiscSetupCopy.tooSlow, useList: true)
+            default: .problem(DiscSetupCopy.cannotMeasure, useList: true)
+            }
         default:
             // The drive could not read the disc it has just burned.
             if burned, !(error is DiscProfile.Invalid) { return .reload }
@@ -314,18 +326,15 @@ final class DiscSetupModel: Identifiable {
         var id: String { profile.id }
     }
 
+    /// The only kind on the list: the disc in the drive, or the pack that is measured again.
+    private var listedKind: String? { probe?.recordableKind ?? again?.kind }
+    /// The list holds more than one disc type.
+    var canFilterProducts: Bool { Set(DiscProfile.library(kind: listedKind, type: nil).map(\.format)).count > 1 }
+
     /// Products for the disc in the drive. Those with its code come first.
     var products: [Product] {
-        let query = search.trimmingCharacters(in: .whitespaces)
-        let kind = probe?.recordableKind
         let same = Set(DiscProfile.library(sharingCodeOf: probe).map(\.id))
-        let listed = DiscProfile.library.filter { product in
-            if let kind { guard product.kind == kind else { return false } }
-            else if let again { guard product.kind == again.kind else { return false } }
-            guard !query.isEmpty else { return true }
-            return [product.name, product.kind, product.mediaId, product.hubCode ?? ""]
-                .contains { $0.localizedCaseInsensitiveContains(query) }
-        }
+        let listed = DiscProfile.library(kind: listedKind, type: type, search: search)
         let first = listed.filter { same.contains($0.id) }
         let rest = listed.filter { !same.contains($0.id) }
         return (first + rest).map { Product(profile: $0, sameCode: same.contains($0.id)) }
@@ -333,7 +342,19 @@ final class DiscSetupModel: Identifiable {
 
     // MARK: Moving around
 
-    func showProducts() { step = .products }
+    func showProducts() {
+        issue = nil
+        step = .products
+    }
+    func saveTimingLog() {
+        guard let timingLog else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "holodisc-timing-log.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try timingLog.exported().write(to: url, options: .atomic); issue = nil }
+        catch { issue = error.localizedDescription }
+    }
     func goBack() {
         guard !isWorking else { return }
         issue = nil
@@ -344,12 +365,14 @@ final class DiscSetupModel: Identifiable {
     func close() { studio.closeDiscSetup() }
 
     /// Screenshots of steps that a simulated drive never reaches.
-    func showForSnapshot(_ step: Step, state: DiscSetupState? = nil, measured: Double = 0, knownDisc: Bool = true) {
+    func showForSnapshot(_ step: Step, state: DiscSetupState? = nil, measured: Double = 0, knownDisc: Bool = true,
+                         log: DiscTimingLog? = nil) {
         guard StudioModel.usesVirtualDrivesOnly, !isWorking else { return }
         looking?.cancel()
         shown = state
         if !knownDisc { picture?.rings = nil }
         self.measured = measured
+        timingLog = log
         self.step = step
     }
 }

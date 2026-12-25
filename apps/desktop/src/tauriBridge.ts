@@ -522,6 +522,10 @@ export async function pickSaveIsoPath(defaultName: string): Promise<string | nul
   });
 }
 
+export async function saveExport(name: string, bytes: Uint8Array): Promise<string | null> {
+  return tauriInvoke<string | null>("save_export", bytes, { "x-file-name": encodeURIComponent(name) });
+}
+
 export async function confirmDiscardProject(title: string): Promise<boolean> {
   const message = 'Discard unsaved changes to “' + (title.trim() || "Untitled Disc") + '”?';
   if (!isTauriRuntime()) return window.confirm(message);

@@ -90,8 +90,8 @@ Credentials are never written to macOS Keychain (preventing repeated ACL dialogs
 | Provider / Feature | Setup in **Settings (`⌘,`)** | Environment Variable |
 |---|---|---|
 | **Antigravity** (Gemini 4 Carbon / Neon / Hydrogen) | Connect local CLI or API key | `ANTIGRAVITY_API_KEY` |
-| **Codex / ChatGPT** (Sol 6.2 / Astra 6.2) | Single ChatGPT OAuth sign-in or CLI | `OPENAI_API_KEY` |
-| **Claude** (Sonnet 5.5 / Opus 5.5 / Fable 5.2) | Connect local Claude CLI or API key | `ANTHROPIC_API_KEY` |
+| **Codex / ChatGPT** (Sol 6.2 / Astra 6.3) | Single ChatGPT OAuth sign-in or CLI | `OPENAI_API_KEY` |
+| **Claude** (Sonnet 5.6 / Opus 5.6 / Fable 5.2) | Connect local Claude CLI or API key | `ANTHROPIC_API_KEY` |
 | **Gemini** (AI Disc Designer & Image/Depth) | Paste API key | `GEMINI_API_KEY` / `GOOGLE_API_KEY` |
 | **Vercel AI Gateway** (optional routing) | Paste API key | `AI_GATEWAY_API_KEY` |
 | **Meshy** (Text/Image → 3D mesh) | Paste API key | `MESHY_API_KEY` |

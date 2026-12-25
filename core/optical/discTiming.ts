@@ -33,7 +33,7 @@ export interface TimingResult {
 }
 
 export class TimingError extends Error {
-  constructor(readonly code: "cached" | "speed" | "unsteady" | "unreadable" | "mismatch", message: string) {
+  constructor(readonly code: "cached" | "slow" | "speed" | "unsteady" | "unreadable" | "mismatch", message: string) {
     super(message);
   }
 }
@@ -46,7 +46,7 @@ export class TimingError extends Error {
  */
 const READ_LAG = { cdr700: 211 / 98, dvdr: 16, bdr: 32 } as const;
 /** Sectors the drive always reads together. Positions start on this boundary. */
-const READ_BLOCK = { cdr700: 1, dvdr: 16, bdr: 32 } as const;
+export const READ_BLOCK = { cdr700: 1, dvdr: 16, bdr: 32 } as const;
 
 const MEDIA = {
   cdr700: { sectorMm: 16, inner: [25.05, 0.5], pitch: [0.00152, 0.00006], shape: 0.3, preferred: 2822 },
@@ -54,6 +54,11 @@ const MEDIA = {
   bdr: { sectorMm: SECTOR_TRACK_LENGTH_MM, inner: [23.98, 0.1], pitch: [0.00032, 0.0000015], shape: 8, preferred: 17984 },
 } as const;
 
+/**
+ * Least share of the disc that must hold data. Beyond the data the track is a guess. Simulated
+ * error over the whole disc, at worst: 3° when 80% full, 12° at 70%, 33° at 60%, 117° at 50%.
+ */
+const MIN_FILLED = 0.8;
 const PAIRS = 12;
 const POSITIONS = 28;
 /** Largest predicted uncertainty, in turns, at which the whole-turn count is safe. */
@@ -440,10 +445,35 @@ function* followSpiral(options: TimingOptions, layout: Layout, period: number): 
   return solver;
 }
 
+/** Reading time in ms before giving up: while looking for a steady speed, then for the whole job. */
+const SEARCH_MS = 180_000, TOTAL_MS = 480_000;
+/** Read steps in a row with mostly failed or late reads. The host ends such a step after 30 s. */
+const MAX_SILENT = 4;
+
 /** Drives one measurement. Run each yielded step, pass back its times, and repeat until done. */
 export function* measureSpiral(options: TimingOptions): Steps<TimingResult> {
+  const job = measure(options);
+  let spent = 0, silent = 0;
+  let step = job.next();
+  while (!step.done) {
+    const asked = step.value;
+    const times = yield asked;
+    if (asked.type === "read") {
+      const answered = times.filter((t) => t !== null);
+      if (answered.length > 1) spent += answered.at(-1)! - answered[0];
+      silent = answered.length * 2 < times.length ? silent + 1 : 0;
+      if (silent >= MAX_SILENT || spent > (asked.progress < 0.05 ? SEARCH_MS : TOTAL_MS)) {
+        throw new TimingError("slow", "This drive could not read the disc fast enough to time it.");
+      }
+    }
+    step = job.next(times);
+  }
+  return step.value;
+}
+
+function* measure(options: TimingOptions): Steps<TimingResult> {
   const { format, readable, capacity } = options;
-  if (!(readable > 20000 && capacity >= readable)) throw new TimingError("unreadable", "This disc has too little data to measure.");
+  if (!(readable >= capacity * MIN_FILLED && capacity >= readable)) throw new TimingError("unreadable", "This disc is only partly filled.");
   const block = READ_BLOCK[format];
   const align = (lba: number) => Math.round(lba / block) * block;
   const layout = { reference: align(readable * 0.5), first: align(readable * 0.01), last: align(readable * 0.985), align };

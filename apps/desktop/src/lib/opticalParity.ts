@@ -713,9 +713,11 @@ export function baseStudioDocument(overrides: Partial<StudioDocument> = {}): Stu
  * the test disc must never inherit the current design, its animation or tile wall.
  */
 export function createCalibrationDocument(
-  { format, mediaPreset, spiralShearTrimDeg, dvdCalibration, dvdContrast }: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast">,
+  { format, mediaPreset, spiralShearTrimDeg, dvdCalibration, dvdContrast, discProfile }: Pick<StudioDocument, "format" | "mediaPreset" | "spiralShearTrimDeg" | "dvdCalibration" | "dvdContrast" | "discProfile">,
 ): StudioDocument {
-  if (format === "cdr700") return { ...createCdCalibrationDocument(), spiralShearTrimDeg };
+  // The disc pack sets the track. Without it, the spokes test another disc.
+  const pack = discProfile?.format === format ? { discProfile } : {};
+  if (format === "cdr700") return { ...createCdCalibrationDocument(), spiralShearTrimDeg, ...pack };
 
   function part(
     name: string, mesh: TriangleMesh, radiusMm: number, angleDeg: number,
@@ -730,7 +732,7 @@ export function createCalibrationDocument(
     });
   }
   return baseStudioDocument({
-    title: "CALIBRATION", format,
+    title: "CALIBRATION", format, ...pack,
     ...(format === "dvdr" ? { dvdCalibration, dvdContrast } : {}),
     mediaPreset: format === "dvdr" ? "dvdR47" : mediaPreset,
     spiralShearTrimDeg, smartTrimOuterBlank: false,

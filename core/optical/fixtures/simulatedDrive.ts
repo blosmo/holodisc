@@ -14,7 +14,7 @@ export function twistBetween(truth: SpiralFit, fit: object, readable: number) {
   return Math.max(...off.map((v) => Math.abs(v - middle)));
 }
 
-export interface DriveFaults { jitterMs?: number; clv?: boolean; cached?: boolean; outliers?: number; drift?: number; failures?: number; skewed?: number; seed?: number }
+export interface DriveFaults { jitterMs?: number; clv?: boolean; cached?: boolean; outliers?: number; drift?: number; failures?: number; skewed?: number; seed?: number; extraLag?: number }
 
 /** A drive holding a disc with a known spiral. It times reads the way a real one does. */
 export function simulatedDrive(truth: SpiralFit, drive: DriveFaults = {}) {
@@ -23,7 +23,7 @@ export function simulatedDrive(truth: SpiralFit, drive: DriveFaults = {}) {
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const noise = () => Math.sqrt(-2 * Math.log(random())) * Math.cos(2 * Math.PI * random());
   const { jitterMs = 0.06, outliers = 0.03, drift = 0.002, failures = 0, skewed = 0 } = drive;
-  const lag = READ_LAG[truth.format];
+  const lag = READ_LAG[truth.format] + (drive.extraLag ?? 0);
   let clock = 0, turned = 0, reads = 0;
   return {
     get reads() { return reads; },

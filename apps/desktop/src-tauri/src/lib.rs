@@ -655,6 +655,34 @@ fn delete_saved_asset(path: String) -> Result<(), String> {
     delete_saved_asset_at(&default_assets_dir(), &PathBuf::from(path))
 }
 
+/// The webview sends bytes as a list of numbers when the page's security policy blocks the binary channel.
+fn body_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
+    match body {
+        tauri::ipc::InvokeBody::Raw(bytes) => Ok(bytes.clone()),
+        tauri::ipc::InvokeBody::Json(list) => {
+            serde_json::from_value(list.clone()).map_err(|_| "Expected file contents".to_string())
+        }
+    }
+}
+
+/// Asks where to save a small exported file, then writes it. Returns the path, or nothing when the person cancels.
+/// The webview would put a download in the Downloads folder without a word.
+#[tauri::command]
+async fn save_export(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    let name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok()).map(decode_header_path)
+        .ok_or("Missing file name")?;
+    let bytes = body_bytes(request.body())?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(picked) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
+            return Ok(None);
+        };
+        let path = picked.into_path().map_err(|e| e.to_string())?;
+        fs::write(&path, bytes).map(|()| Some(path.display().to_string())).map_err(|e| format!("Could not save {}: {e}", path.display()))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 async fn pick_mixtape_paths(app: tauri::AppHandle) -> Result<Vec<MixtapeDiskFile>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -881,6 +909,7 @@ pub fn run() {
             save_saved_asset,
             delete_saved_asset,
             pick_mixtape_paths,
+            save_export,
             get_mcp_status,
             install_mcp_client,
             get_mcp_config_snippet,
@@ -889,4 +918,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running HoloDisc Desktop Studio");
+}
+
+#[cfg(test)]
+mod export_tests {
+    use super::body_bytes;
+    use tauri::ipc::InvokeBody;
+
+    #[test]
+    fn exported_bytes_arrive_the_same_over_both_channels() {
+        assert_eq!(body_bytes(&InvokeBody::Raw(vec![0, 127, 255])), Ok(vec![0, 127, 255]));
+        assert_eq!(body_bytes(&InvokeBody::Json(serde_json::json!([0, 127, 255]))), Ok(vec![0, 127, 255]));
+        assert!(body_bytes(&InvokeBody::Json(serde_json::json!({ "a": 1 }))).is_err());
+    }
 }

@@ -4,6 +4,7 @@ import badReading from "./fixtures/timing-bdr-26976-bad-reading.json";
 import dvdRun from "./fixtures/timing-dvdr-5540-run1.json";
 import recorded from "./fixtures/maxell-cd-timing.json";
 import { alternatingPhase, measureSpiral, SpiralSolver, TimingError, type TimingOptions, type TimingReply } from "./discTiming";
+import { checkProfile, measuredProduct, measuredProfile, profileStock, withReadAhead } from "./discProfiles";
 import { READ_LAG, simulatedDrive, twistBetween, type DriveFaults } from "./fixtures/simulatedDrive";
 import { mediaStocks, type SpiralFit } from "./mediaStock";
 
@@ -66,10 +67,41 @@ describe("disc timing", () => {
     expect(twistBetween(fit, result.fit, readable)).toBeLessThan(1);
   });
 
+  // The photo of a user's DVD fits a shift of exactly one block. Rings look right with it, pictures swirl by 115°.
+  it.each([["tyg03", 16], ["bd-r-ritek-10x", 32]] as const)("corrects a drive that answers %s one block late", (name, extraLag) => {
+    const fit = mediaStocks[name], readable = Math.floor(fit.sectors * 0.97);
+    const result = run(fit, readable, { extraLag }, fit.format === "bdr" ? [17984] : [5540]);
+    // A known product is corrected at once. Without one, the person sets the delay.
+    const fixed = measuredProfile({ id: "a", name: "a", format: fit.format, kind: fit.kind, measuredAt: "now", result });
+    const pack = withReadAhead(fixed, 0);
+    expect(twistBetween(fit, profileStock(pack), readable)).toBeGreaterThan(40);
+    expect(twistBetween(fit, profileStock(checkProfile(fixed)), readable)).toBeLessThan(1);
+    expect(checkProfile(fixed).readAhead).toBe(1);
+    expect(twistBetween(profileStock(pack), profileStock(withReadAhead(fixed, 0)), readable)).toBeLessThan(0.1);
+  });
+
+  it("corrects the pack a real late drive measured", () => {
+    // hp DVDRAM GT50N, Verbatim DVD-R (MCC 03RG20), 2026-12-24.
+    const fit = { format: "dvdr" as const, sectors: 2297888, inner: 23.99176231991555, outer: 57.9649516567917, pitch: [-0.0003491557901822655, 0.0007856357416431459, -0.0005362009222763715] as [number, number, number] };
+    const pack = measuredProfile({ id: "a", name: "a", format: "dvdr", kind: "DVD-R", measuredAt: "now", result: { fit, rmsDeg: 1.41, positions: 28, kBps: 5540 } as never });
+    expect(pack.readAhead).toBe(1);
+    expect(measuredProduct(pack)?.mediaId).toBe("MCC 03RG20");
+    expect(twistBetween(mediaStocks["verbatim-dvd-r-azo-43533"], profileStock(pack), 2100000)).toBeLessThan(2);
+  });
+
+  it("refuses a partly filled disc before it reads anything", () => {
+    for (const name of ["maxell-cd-r-700", "tyg03", "bd-r-ritek-10x"] as const) {
+      const { format, sectors } = mediaStocks[name];
+      const first = (share: number) => measureSpiral({ format, readable: Math.ceil(sectors * share), capacity: sectors, speeds: [2822] }).next();
+      expect(() => first(0.79)).toThrow(expect.objectContaining({ code: "unreadable" }));
+      expect(first(0.8).done).toBe(false);
+    }
+  });
+
   it("handles a noisy drive with failed reads", () => {
     const fit = mediaStocks["cmc1579"];
-    const result = run(fit, 200000, { jitterMs: 0.2, outliers: 0.08, failures: 0.02, drift: 0.01 });
-    expect(twistBetween(fit, result.fit, 200000)).toBeLessThan(1.5);
+    const result = run(fit, 300000, { jitterMs: 0.2, outliers: 0.08, failures: 0.02, drift: 0.01 });
+    expect(twistBetween(fit, result.fit, 300000)).toBeLessThan(1.5);
   });
 
   it("never returns a wrong spiral from a badly timed drive", () => {
@@ -107,6 +139,23 @@ describe("disc timing", () => {
     expect(() => run(fit, 350000, { clv: true })).toThrow("steady speed");
     expect(() => run(fit, 350000, { jitterMs: 6 })).toThrow();
   }, 30000);
+
+  it("gives up on a drive that hardly answers", () => {
+    const fit = mediaStocks["maxell-cd-r-700"];
+    const ask = (answer: (lbas: number[]) => TimingReply) => {
+      const job = measureSpiral({ format: "cdr700", readable: 350000, capacity: fit.sectors, speeds: [1764, 2822, 4233] });
+      let asked = 0, step = job.next();
+      try {
+        while (!step.done) step = job.next(step.value.type === "speed" ? [] : (asked++, answer(step.value.lbas)));
+      } catch (error) { return { asked, code: (error as TimingError).code }; }
+      return { asked, code: "done" };
+    };
+    expect(ask((lbas) => lbas.map(() => null))).toEqual({ asked: 4, code: "slow" });
+    let clock = 0;
+    const slow = ask((lbas) => lbas.map(() => clock += 900));
+    expect(slow.code).toBe("slow");
+    expect(clock).toBeLessThan(9 * 60_000);
+  });
 
   it("ignores damaged replies", () => {
     const empty: TimingReply = Array(25).fill(null);

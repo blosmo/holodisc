@@ -1,3 +1,4 @@
+import { askAgentModel } from "./agentModels";
 import { normalizeGroups, withoutGroup } from "./layerGroups";
 /**
  * macOS-parity Multi-Turn AI Disc Designer (`DiscDesignAgentClient.swift` port).
@@ -248,69 +249,15 @@ export async function runDiscDesignAgentTurn(params: {
     return extractJsonObject(text);
   }
 
-  if (backend === "anthropic") {
-    const messages = [
-      ...history.slice(-6).map((m) => ({
-        role: m.role === "assistant" ? "assistant" : "user",
-        content: m.content,
-      })),
+  return extractJsonObject(await askAgentModel({
+    provider: backend,
+    apiKey,
+    system: DESIGN_AGENT_SYSTEM_PROMPT,
+    messages: [
+      ...history.slice(-6).map((m) => ({ role: m.role === "assistant" ? "assistant" as const : "user" as const, content: m.content })),
       { role: "user", content: userPayload },
-    ];
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": apiKey.trim(),
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-5",
-        max_tokens: 1800,
-        temperature: 0.4,
-        system: DESIGN_AGENT_SYSTEM_PROMPT,
-        messages,
-      }),
-    });
-    if (!res.ok) {
-      const txt = await res.text().catch(() => "");
-      throw new Error(`Anthropic Designer HTTP ${res.status}: ${txt.slice(0, 200)}`);
-    }
-    const json = (await res.json()) as {
-      content?: Array<{ type?: string; text?: string }>;
-    };
-    const text = json.content?.find((c) => c.type === "text")?.text ?? "";
-    return extractJsonObject(text);
-  }
-
-  // OpenAI / ChatGPT backend
-  const messages = [
-    { role: "system", content: DESIGN_AGENT_SYSTEM_PROMPT },
-    ...history.slice(-6).map((m) => ({ role: m.role, content: m.content })),
-    { role: "user", content: userPayload },
-  ];
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey.trim()}`,
-    },
-    body: JSON.stringify({
-      model: "gpt-4.1-mini",
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-      messages,
-    }),
-  });
-  if (!res.ok) {
-    const txt = await res.text().catch(() => "");
-    throw new Error(`OpenAI Designer HTTP ${res.status}: ${txt.slice(0, 200)}`);
-  }
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  const text = json.choices?.[0]?.message?.content ?? "";
-  return extractJsonObject(text);
+    ],
+  }));
 }
 
 const VALID_SHAPES = new Set<ShapeId>([

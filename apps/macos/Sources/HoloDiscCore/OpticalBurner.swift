@@ -1273,6 +1273,8 @@ public actor OpticalBurner {
         case burning(BurnProgress)
         /// 0…1 of the measurement alone.
         case measuring(Double)
+        /// The measurement failed after the drive took at least one step. Not sent after a cancel.
+        case failed(DiscTimingLog)
     }
 
     /// Burn the four setup rings, then measure the same disc without ejecting it. The write is
@@ -1319,10 +1321,15 @@ public actor OpticalBurner {
             timer.ready = ready
             onProgress(.measuring(0))
             let disc = try timer.inspect()
-            let result = try timer.measure(.init(format: disc.format, readable: disc.readable, capacity: disc.capacity)) {
-                onProgress(.measuring($0))
+            var steps: [DiscTimingLog.Step] = []
+            do {
+                let result = try timer.measure(.init(format: disc.format, readable: disc.readable, capacity: disc.capacity),
+                                               progress: { onProgress(.measuring($0)) }, record: { steps.append($0) })
+                return DiscMeasurement(disc: disc, result: result)
+            } catch {
+                if !steps.isEmpty, !isCancelled() { onProgress(.failed(.init(disc: disc, steps: steps, error: error))) }
+                throw error
             }
-            return DiscMeasurement(disc: disc, result: result)
         }
         do {
             return try await withTaskCancellationHandler {

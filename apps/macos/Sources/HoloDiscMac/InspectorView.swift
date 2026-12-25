@@ -1370,16 +1370,23 @@ struct DesignInspector: View {
                     set: { model.setMediaPreset($0) }
                 ))
 
-                InstrumentSlider(
-                    label: "Spiral Shear Trim",
-                    value: shearBinding,
-                    range: -45...45,
-                    step: 1,
-                    help: "Fine rotational trim to straighten vertical hologram lines on burned discs.",
-                    defaultValue: 0
-                ) {
-                    let v = Int($0.rounded())
-                    return v > 0 ? "+\(v)°" : "\(v)°"
+                if model.discProfile(for: model.project.discFormat) != nil {
+                    Text(DiscSetupCopy.packSetsTrack)
+                        .font(Theme.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    InstrumentSlider(
+                        label: "Spiral Shear Trim",
+                        value: shearBinding,
+                        range: -45...45,
+                        step: 1,
+                        help: "Fine rotational trim to straighten vertical hologram lines on burned discs.",
+                        defaultValue: 0
+                    ) {
+                        let v = Int($0.rounded())
+                        return v > 0 ? "+\(v)°" : "\(v)°"
+                    }
                 }
             }
 

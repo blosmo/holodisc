@@ -280,6 +280,7 @@ var HoloDiscTiming = (() => {
     dvdr: { sectorMm: 38688 * 1333e-7, inner: [24, 0.2], pitch: [74e-5, 8e-6], shape: 8, preferred: 5540 },
     bdr: { sectorMm: SECTOR_TRACK_LENGTH_MM, inner: [23.98, 0.1], pitch: [32e-5, 15e-7], shape: 8, preferred: 17984 }
   };
+  var MIN_FILLED = 0.8;
   var PAIRS = 12;
   var POSITIONS = 28;
   var SAFE_TURNS = 0.07;
@@ -633,9 +634,31 @@ var HoloDiscTiming = (() => {
     }
     return solver;
   }
+  var SEARCH_MS = 18e4;
+  var TOTAL_MS = 48e4;
+  var MAX_SILENT = 4;
   function* measureSpiral(options) {
+    const job2 = measure(options);
+    let spent = 0, silent = 0;
+    let step = job2.next();
+    while (!step.done) {
+      const asked = step.value;
+      const times = yield asked;
+      if (asked.type === "read") {
+        const answered = times.filter((t) => t !== null);
+        if (answered.length > 1) spent += answered.at(-1) - answered[0];
+        silent = answered.length * 2 < times.length ? silent + 1 : 0;
+        if (silent >= MAX_SILENT || spent > (asked.progress < 0.05 ? SEARCH_MS : TOTAL_MS)) {
+          throw new TimingError("slow", "This drive could not read the disc fast enough to time it.");
+        }
+      }
+      step = job2.next(times);
+    }
+    return step.value;
+  }
+  function* measure(options) {
     const { format, readable, capacity } = options;
-    if (!(readable > 2e4 && capacity >= readable)) throw new TimingError("unreadable", "This disc has too little data to measure.");
+    if (!(readable >= capacity * MIN_FILLED && capacity >= readable)) throw new TimingError("unreadable", "This disc is only partly filled.");
     const block = READ_BLOCK[format];
     const align = (lba) => Math.round(lba / block) * block;
     const layout = { reference: align(readable * 0.5), first: align(readable * 0.01), last: align(readable * 0.985), align };

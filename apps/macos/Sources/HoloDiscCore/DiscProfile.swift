@@ -58,6 +58,15 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
             }
         }
 
+        /// Sectors the drive reads as one block of data. `READ_BLOCK` in `discTiming.ts`.
+        fileprivate var readBlock: Int {
+            switch self {
+            case .cd: 1
+            case .dvd: 16
+            case .bd: BD.sectorsPerCluster
+            }
+        }
+
         /// Size of the test disc. It must reach almost to the outer edge: a short one leaves the edge unmeasured.
         var setupClusters: Int {
             switch self {
@@ -90,6 +99,8 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
     public var pitch: [Double]
     /// Extra rotation at the outer edge compared with the inner edge.
     public var twistDeg: Double
+    /// Data blocks the drive reads past the one it is asked for. Already part of the edges.
+    public private(set) var readAhead: Int?
     /// Keeps a thin band of plain data where some CD drives lose their USB connection.
     public var plainRing: Bool
     /// Set only after the person saw the test rings.
@@ -153,6 +164,7 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
         clean.name = trimmed
         if let drive, drive.isEmpty || !fits(drive, 80) { clean.drive = nil }
         if let measuredAt, measuredAt.isEmpty || !fits(measuredAt, 40) { clean.measuredAt = nil }
+        if let readAhead, format == .cd || !(1...Self.maxReadAhead).contains(readAhead) { clean.readAhead = nil }
         if let rmsDeg, !(0...10).contains(rmsDeg) { clean.rmsDeg = nil }
         _ = try FittedSpiral(clean.fit, steps: 64)
         return clean
@@ -164,10 +176,28 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
                   inner: innerMm, outer: outerMm, pitch: pitch, correctionDegPerMm: twistDeg / (outerMm - innerMm))
     }
 
+    public static let maxReadAhead = 3
+
+    /// Corrects a pack from a drive that answers some data blocks late. Timing cannot show this delay.
+    /// Moving both edges by the same track length undoes it. The same steps as `withReadAhead` in `discProfiles.ts`.
+    public func withReadAhead(_ blocks: Int) throws -> DiscProfile {
+        guard format != .cd else { return self }
+        let moved = Double((blocks - (readAhead ?? 0)) * format.readBlock)
+        let track = try FittedSpiral(fit, steps: 4096), end = Double(sectors), probe = 4096.0
+        func perSector(_ a: Double, _ b: Double) -> Double {
+            (track.locate(sector: b).radius - track.locate(sector: a).radius) / (b - a)
+        }
+        var corrected = self
+        corrected.innerMm -= moved * perSector(0, probe)
+        corrected.outerMm -= moved * perSector(end - probe, end)
+        corrected.readAhead = blocks == 0 ? nil : blocks
+        return corrected
+    }
+
     // MARK: JSON
 
     private enum CodingKeys: String, CodingKey {
-        case version, id, name, format, kind, mediaId, source, sectors, innerMm, outerMm, pitch, twistDeg
+        case version, id, name, format, kind, mediaId, source, sectors, innerMm, outerMm, pitch, twistDeg, readAhead
         case plainRing, ringsSeen, drive, measuredAt, rmsDeg
     }
 
@@ -188,6 +218,7 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
         plainRing = try c.decode(Bool.self, forKey: .plainRing)
         ringsSeen = try c.decode(Bool.self, forKey: .ringsSeen)
         // The shared check drops a damaged optional field instead of refusing the file.
+        readAhead = (try? c.decodeIfPresent(Int.self, forKey: .readAhead)) ?? nil
         drive = (try? c.decodeIfPresent(String.self, forKey: .drive)) ?? nil
         measuredAt = (try? c.decodeIfPresent(String.self, forKey: .measuredAt)) ?? nil
         rmsDeg = (try? c.decodeIfPresent(Double.self, forKey: .rmsDeg)) ?? nil
@@ -227,7 +258,7 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
             id: id, name: name, format: format, kind: kind, mediaId: mediaId ?? "", source: .measured,
             sectors: result.fit.sectors, innerMm: result.fit.inner, outerMm: result.fit.outer, pitch: result.fit.pitch,
             plainRing: needsPlainRing(format, drive: drive), drive: drive,
-            measuredAt: measuredAt.formatted(.iso8601), rmsDeg: result.rmsDeg).checked()
+            measuredAt: measuredAt.formatted(.iso8601), rmsDeg: result.rmsDeg).checked().matchReadAhead()
     }
 
     /// One finished DVD-R reported TYG03 right after its burn and CMC MAG. AM3 after a reload.
@@ -254,19 +285,44 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
     /// The only library product of this type whose track turns like this one. Other DVD-R products
     /// are more than 1,800° apart, and two discs of one product less than 1°.
     func productWithSameTrack(within degrees: Double = 30) throws -> DiscProfile? {
-        let own = try FittedSpiral.cached(fit)
-        let close = try Self.library.filter { product in
-            guard product.kind == kind else { return false }
-            let track = try FittedSpiral.cached(product.fit)
-            let end = 0.93 * Double(min(sectors, product.sectors))
-            let turns = (0...40).map { i in
-                let sector = end * Double(i) / 40
-                return (own.locate(sector: sector).theta - track.locate(sector: sector).theta) * 180 / .pi
-            }
-            // A constant turn between the two maps does not count.
-            return turns.max()! - turns.min()! <= degrees
-        }
+        let close = try Self.library.filter { try $0.kind == kind && trackGap(to: $0) <= degrees }
         return close.count == 1 ? close[0] : nil
+    }
+
+    /// Degrees that this track turns away from another. A constant turn between the two does not count.
+    private func trackGap(to other: DiscProfile) throws -> Double {
+        let own = try FittedSpiral.cached(fit), track = try FittedSpiral.cached(other.fit)
+        let end = 0.93 * Double(min(sectors, other.sectors))
+        let turns = (0...40).map { i in
+            let sector = end * Double(i) / 40
+            return (own.locate(sector: sector).theta - track.locate(sector: sector).theta) * 180 / .pi
+        }
+        return turns.max()! - turns.min()!
+    }
+
+    /// Finds a late drive without asking: a known product fits closely, but only after whole blocks are
+    /// removed. Different products lie hundreds of degrees apart. The same steps as `matchReadAhead` in `discProfiles.ts`.
+    func matchReadAhead() throws -> DiscProfile {
+        guard format != .cd else { return self }
+        let products = Self.library.filter { $0.kind == kind }
+        func fits(_ pack: DiscProfile, within degrees: Double) throws -> Bool {
+            try products.contains { try pack.trackGap(to: $0) <= degrees }
+        }
+        if try fits(self, within: 30) { return self }
+        for blocks in 1...Self.maxReadAhead {
+            let moved = try withReadAhead(blocks)
+            if try fits(moved, within: 10) { return moved }
+        }
+        return self
+    }
+
+    /// The library product a picked pack came from, whatever its name, twist or drive delay is now.
+    public var pickedProduct: DiscProfile? {
+        guard source != .measured, var plain = try? withReadAhead(0) else { return nil }
+        plain.twistDeg = 0
+        return Self.library.first { product in
+            product.kind == kind && product.sectors == sectors && ((try? plain.trackGap(to: product)) ?? .infinity) < 1
+        }
     }
 
     // MARK: Library
@@ -286,6 +342,17 @@ public struct DiscProfile: Codable, Sendable, Hashable, Identifiable {
         let code = lookupCode(mediaId, kind: kind)
         guard !code.isEmpty else { return [] }
         return library.filter { $0.kind == kind && lookupCode($0.mediaId, kind: kind) == code }
+    }
+
+    /// The products to choose from. A disc of a known kind leaves nothing for the type filter to do.
+    public static func library(kind: String?, type: Format?, search: String = "") -> [DiscProfile] {
+        let query = search.trimmingCharacters(in: .whitespaces)
+        return library.filter { product in
+            guard kind.map({ $0 == product.kind }) ?? type.map({ $0 == product.format }) ?? true else { return false }
+            guard !query.isEmpty else { return true }
+            return [product.name, product.kind, product.mediaId, product.hubCode ?? ""]
+                .contains { $0.localizedCaseInsensitiveContains(query) }
+        }
     }
 
     /// Library products with the code of the disc in the drive. A finished DVD-R has no code to trust.

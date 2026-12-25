@@ -5,6 +5,8 @@ import { tintWaveShiftNm, wavelengthToRgb } from "../lib/spectralTint";
 import type { ComposedStudioField } from "../lib/studioEngine";
 import type { StudioDocument } from "../lib/studioTypes";
 import { IconClose, IconSettings, IconSparkles } from "./Icons";
+import { saveFile } from "../lib/saveFile";
+import { askAgentModel } from "../lib/agentModels";
 import { loadReviewCouncilPrefs, loadStoredApiKeys, redactSecret } from "./SettingsModal";
 
 const FullParallax = lazy(() => import("./FullParallax").then(module => ({ default: module.FullParallax })));
@@ -641,68 +643,11 @@ Return STRICT JSON only: {"score": 8.4, "verdict": "GO"|"CONDITIONAL"|"NO-GO", "
 
   let rawText = "";
 
-  if (provider === "OpenAI") {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      signal,
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.2,
-        response_format: { type: "json_object" },
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: promptText },
-              { type: "image_url", image_url: { url: proofPngDataUrl } },
-            ],
-          },
-        ],
-      }),
+  if (provider !== "Gemini") {
+    rawText = await askAgentModel({
+      provider: provider === "OpenAI" ? "openai" : "anthropic",
+      apiKey, messages: [{ role: "user", content: promptText }], imagePng: b64, signal,
     });
-    if (!res.ok) {
-      const t = await res.text().catch(() => "");
-      throw new Error(redactSecret(`OpenAI ${res.status}: ${t.slice(0, 140)}`, apiKey));
-    }
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-    rawText = json.choices?.[0]?.message?.content ?? "";
-  } else if (provider === "Anthropic") {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      signal,
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "claude-sonnet-4-5",
-        max_tokens: 450,
-        messages: [
-          {
-            role: "user",
-            content: [
-              {
-                type: "image",
-                source: { type: "base64", media_type: "image/png", data: b64 },
-              },
-              { type: "text", text: promptText },
-            ],
-          },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      const t = await res.text().catch(() => "");
-      throw new Error(redactSecret(`Anthropic ${res.status}: ${t.slice(0, 140)}`, apiKey));
-    }
-    const json = (await res.json()) as { content?: Array<{ type?: string; text?: string }> };
-    rawText = json.content?.find((c) => c.type === "text")?.text ?? "";
   } else {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(apiKey)}`;
     const res = await fetch(url, {
@@ -811,11 +756,8 @@ export function MultiAgentReviewModal({
       audit,
     );
     if (!dataUrl) return;
-    const link = document.createElement("a");
     const safeTitle = (doc.title || "holodisc").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-    link.download = `${safeTitle}-optical-proof.png`;
-    link.href = dataUrl;
-    link.click();
+    void fetch(dataUrl).then((r) => r.blob()).then((png) => saveFile(png, `${safeTitle}-optical-proof.png`));
   };
 
   const handleRunAiCouncil = async () => {

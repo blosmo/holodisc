@@ -1,3 +1,4 @@
+import { agentModels, checkAgentModels, loadAgentModels, saveAgentModels } from "../lib/agentModels";
 import { appVersion } from "../lib/appVersion";
 import { BurnHistory } from "./BurnHistory";
 import { compatibilityUrl, discAdvice } from "../lib/burnReport";
@@ -394,6 +395,7 @@ export function SettingsModal({
   });
 
   const [smartTrimOuterRing, setSmartTrimOuterRing] = useState<boolean>(() => loadDriveSmartTrim());
+  const [models, setModels] = useState(loadAgentModels);
   const [reviewPrefs, setReviewPrefs] = useState<ReviewCouncilPrefs>(() => loadReviewCouncilPrefs());
   const [depthPrefs, setDepthPrefs] = useState<DepthModelPrefs>(() => loadDepthModelPrefs());
   const [localTheme, setLocalTheme] = useState<ThemeMode>(() => theme ?? loadStoredTheme());
@@ -1300,6 +1302,24 @@ export function SettingsModal({
                         <option value="gemini">Gemini</option>
                       </select>
                     </div>
+
+                    {(["openai", "anthropic"] as const).map((provider) => (
+                      <div className="settings-row" key={provider}>
+                        <span>{provider === "openai" ? "OpenAI model" : "Claude model"}</span>
+                        <select
+                          className="settings-inline-control"
+                          aria-label={provider === "openai" ? "OpenAI model" : "Claude model"}
+                          value={models[provider]}
+                          onChange={(e) => {
+                            const next = checkAgentModels({ ...models, [provider]: e.target.value });
+                            setModels(next);
+                            saveAgentModels(next);
+                          }}
+                        >
+                          {agentModels[provider].map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                        </select>
+                      </div>
+                    ))}
 
                     <label className="checkbox-row">
                       <input

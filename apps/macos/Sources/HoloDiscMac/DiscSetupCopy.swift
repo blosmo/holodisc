@@ -1,3 +1,4 @@
+import Foundation
 import HoloDiscCore
 
 /// Every sentence a person reads about disc setup and disc packs. The words match
@@ -53,6 +54,15 @@ enum DiscSetupCopy {
     static let listTitle = "Choose from the list"
     static let list = "Pick the exact same product. The code near the center hole tells you which one you have."
     static let search = "Brand or code"
+    static let discType = "Disc type"
+    static let allTypes = "All"
+    static func type(_ format: DiscProfile.Format) -> String {
+        switch format {
+        case .cd: "CD"
+        case .dvd: "DVD"
+        case .bd: "Blu-ray"
+        }
+    }
     static let sameCode = "same maker's code as your disc"
     static let noMatch = "No match. Burn a test disc instead."
 
@@ -87,7 +97,10 @@ enum DiscSetupCopy {
     // Problems
     static let problemTitle = "Setup didn't finish"
     static let cannotMeasure = "This drive couldn't measure the disc. Choose the product from the list."
-    static let tooShort = "The disc has too little data to measure. Use a full disc from the same pack."
+    static let tooSlow = "This drive couldn't read the disc fast enough to measure it. Choose the product from the list."
+    static let logHint = "Send us the timing log so we can find out why."
+    static let saveLog = "Save timing log"
+    static let tooShort = "This disc is only partly filled, so HoloDisc can't measure it. Use a full disc from the same pack, or put in a blank one to burn a test disc."
     static let burnStopped = "The burn stopped. This disc can't be used again."
     static let quitTitle = "HoloDisc is setting up a disc."
     static let quit = "Stop disc setup before you quit."
@@ -110,12 +123,25 @@ enum DiscSetupCopy {
     static let adjust = "Adjust"
     static let twist = "Twist"
     static let twistHelp = "Straight lines still curve? Move Twist a few degrees and burn again."
+    static let readAhead = "Drive delay"
+    static func readAhead(_ blocks: Int) -> String {
+        switch blocks {
+        case 0: "Normal"
+        case 1: "1 block"
+        default: "\(blocks) blocks"
+        }
+    }
+    static let readAheadHelp = "Is the whole picture swirled around the hub? Choose 1 block and burn again."
     static let plainRing = "Prevent disconnects"
     static let plainRingHelp = "Leaves a thin plain ring in the picture. Some CD drives disconnect without it."
     static let innerEdge = "Inner edge (mm)"
     static let outerEdge = "Outer edge (mm)"
     static func code(_ code: String) -> String { "Code \(code)" }
-    static func measured(on date: String) -> String { "measured \(date)" }
+    static func source(_ pack: DiscProfile) -> String {
+        guard pack.source == .measured else { return pack.pickedProduct.map { "\(fromList): \($0.name)" } ?? fromList }
+        let date = pack.measuredAt.flatMap { try? Date($0, strategy: .iso8601) }
+        return "Measured in \(pack.drive ?? "your drive")" + (date.map { " on \($0.formatted(date: .abbreviated, time: .omitted))" } ?? "")
+    }
     static let saveChanges = "Save changes"
     static let measureAgain = "Measure again"
     static let delete = "Delete"

@@ -6,7 +6,8 @@ import type { TimingResult } from "@holodisc/optical/discTiming";
 import { burnHologramStream, cancelBurn, ejectDrive, inspectFinishedDisc, probeDrive, timeDiscReads, type BurnProgress, type DiscProbe, type FinishedDisc, type OpticalDrive } from "../tauriBridge";
 import { discKind, newProfileId, readStore, saveDiscProfile } from "../lib/discProfileStore";
 import { formatDriveRates } from "../lib/burnRates";
-import { measureDisc, packName, setupCopy, setupImageSpec, setupFormat, setupPreview, setupProblem, setupState, type SetupHost } from "../lib/discSetup";
+import { listProducts, logProblem, measureDisc, packName, setupCopy, setupImageSpec, setupFormat, setupPreview, setupProblem, setupState, timingLog, type SetupHost, type TimingLog } from "../lib/discSetup";
+import { saveJson } from "../lib/saveFile";
 import { BurnProgressCard, LaserChamber, useElapsedSecs } from "./BurnStage";
 import { IconCheckCircle, IconClose, IconDisc } from "./Icons";
 
@@ -24,7 +25,7 @@ type Step =
   | { at: "look" }
   | { at: "faint" }
   | { at: "ready" }
-  | { at: "problem"; text: string; useList: boolean };
+  | { at: "problem"; text: string; useList: boolean; log?: TimingLog };
 
 /** The test disc as it looks under a lamp. */
 function RingDisc() {
@@ -93,6 +94,7 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
   const [note, setNote] = useState("");
   const [checking, setChecking] = useState(false);
   const [query, setQuery] = useState("");
+  const [type, setType] = useState<ProfileFormat | null>(null);
   const [stopping, setStopping] = useState(false);
   /** Saved as soon as the drive has measured it, so closing the app never loses a test disc. */
   const [saved, setSaved] = useState<DiscProfile | null>(null);
@@ -162,8 +164,9 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
       return;
     }
     if (!measurementReady[disc.format]) return setStep({ at: "problem", text: setupCopy.state.list.text, useList: true });
+    const log = timingLog(disc);
     try {
-      const result = await measureDisc(host, selected, disc, (fraction) => setStep({ at: "measure", format: disc.format, fraction }), control.signal);
+      const result = await measureDisc(host, selected, disc, (fraction) => setStep({ at: "measure", format: disc.format, fraction }), control.signal, log);
       const profile = save(disc, result);
       void host.eject(selected).catch(() => {});
       if (burned.current) setStep({ at: "look" });
@@ -171,7 +174,7 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
     } catch (error) {
       // Look at the disc again. It may have been blank the last time.
       if (control.signal.aborted) { setStep({ at: "choose" }); void check(); }
-      else setStep({ at: "problem", ...setupProblem(error) });
+      else setStep({ at: "problem", ...setupProblem(error), log: logProblem(log, error) });
     }
   }
 
@@ -233,9 +236,8 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
 
   const code = kind && packCode(kind, probe?.mediaId, probe?.isBlank ? probe.mediaId : null);
   const suggested = kind && code ? new Set(libraryFor(kind, code).map((p) => p.id)) : new Set<string>();
-  const listed = discLibrary
-    .filter((p) => (!kind || p.kind === kind || !discLibrary.some((q) => q.kind === kind)) && (!format || p.format === format) && `${p.name} ${p.hub} ${p.mediaId} ${p.kind}`.toLowerCase().includes(query.trim().toLowerCase()))
-    .sort((a, b) => Number(suggested.has(b.id)) - Number(suggested.has(a.id)));
+  const list = listProducts({ kind, format, type, query });
+  const listed = list.products.sort((a, b) => Number(suggested.has(b.id)) - Number(suggested.has(a.id)));
 
   const busy = step.at === "burn" || step.at === "measure";
   return <dialog ref={dialog} className={busy ? "disc-setup disc-setup-work" : "disc-setup"} aria-labelledby="disc-setup-title"
@@ -263,6 +265,10 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
       <h2 id="disc-setup-title">{setupCopy.listTitle}</h2>
       <p>{setupCopy.list}</p>
       <input type="search" autoFocus aria-label="Search products" placeholder="Brand or code" value={query} onChange={(e) => setQuery(e.target.value)} />
+      {list.types.length > 0 && <div className={`mac-seg-track mac-seg-${list.types.length + 1} disc-setup-types`} role="group" aria-label="Disc type">
+        {[{ format: null, name: "All" }, ...list.types].map((t) => <button key={t.name} type="button" aria-pressed={type === t.format}
+          className={`mac-seg-btn ${type === t.format ? "mac-seg-active" : ""}`} onClick={() => setType(t.format)}>{t.name}</button>)}
+      </div>}
       <ul className="disc-setup-list">
         {listed.map((p) => <li key={p.id}>
           <button type="button" onClick={() => pick(p)}>
@@ -315,6 +321,10 @@ export function DiscSetup({ drives, driveId, again, host = nativeHost, onRefresh
     {step.at === "problem" && <div className="disc-setup-center">
       <h2 id="disc-setup-title">Setup didn't finish</h2>
       <p role="alert">{step.text}</p>
+      {!!step.log?.steps.length && <>
+        <p>{setupCopy.logHint}</p>
+        <button type="button" className="disc-setup-link" onClick={() => void saveJson(step.log, "holodisc-timing-log.json").catch((error) => setStep({ ...step, text: String(error) }))}>{setupCopy.saveLog}</button>
+      </>}
       <div className="disc-setup-actions">
         <button type="button" className="btn" onClick={() => { setStep({ at: "choose" }); void check(); }}>Back</button>
         {step.useList && <button type="button" className="btn btn-primary" onClick={() => setStep({ at: "list" })}>Choose from the list</button>}

@@ -63,12 +63,15 @@ struct DiscProfilesSettings: View {
     }
 }
 
-private struct DiscProfileEditor: View {
+struct DiscProfileEditor: View {
     let model: StudioModel
     let profile: DiscProfile
     @State private var edit: DiscProfile
     @State private var issue: String?
     @State private var confirmsDelete = false
+    @State private var adjusts = Self.startsAdjusting
+    /// Only the screenshot run turns this on.
+    static var startsAdjusting = false
 
     init(model: StudioModel, profile: DiscProfile) {
         self.model = model
@@ -84,8 +87,9 @@ private struct DiscProfileEditor: View {
     private static let millimetres = FloatingPointFormatStyle<Double>().precision(.fractionLength(0...4))
 
     var body: some View {
+        note(DiscSetupCopy.source(profile))
         TextField(DiscSetupCopy.name, text: $edit.name)
-        DisclosureGroup(DiscSetupCopy.adjust) {
+        DisclosureGroup(DiscSetupCopy.adjust, isExpanded: $adjusts) {
             LabeledContent(DiscSetupCopy.twist) {
                 HStack(spacing: 8) {
                     Slider(value: $edit.twistDeg, in: -45...45)
@@ -100,12 +104,18 @@ private struct DiscProfileEditor: View {
                 }
             }
             note(DiscSetupCopy.twistHelp)
+            if edit.format != .cd {
+                Picker(DiscSetupCopy.readAhead, selection: readAhead) {
+                    ForEach(0...DiscProfile.maxReadAhead, id: \.self) { Text(DiscSetupCopy.readAhead($0)).tag($0) }
+                }
+                note(DiscSetupCopy.readAheadHelp)
+            }
             if edit.format == .cd {
                 Toggle(DiscSetupCopy.plainRing, isOn: $edit.plainRing)
                 note(DiscSetupCopy.plainRingHelp)
             }
-            TextField(DiscSetupCopy.innerEdge, value: $edit.innerMm, format: Self.millimetres)
-            TextField(DiscSetupCopy.outerEdge, value: $edit.outerMm, format: Self.millimetres)
+            TextField(DiscSetupCopy.innerEdge, value: edge(\.innerMm), format: Self.millimetres)
+            TextField(DiscSetupCopy.outerEdge, value: edge(\.outerMm), format: Self.millimetres)
             if !facts.isEmpty { note(facts) }
         }
         if let text = problem ?? issue { Text(text).foregroundStyle(Theme.warn) }
@@ -132,17 +142,28 @@ private struct DiscProfileEditor: View {
         }
     }
 
+    private var readAhead: Binding<Int> {
+        Binding(get: { edit.readAhead ?? 0 },
+                set: { blocks in attempt { edit = try edit.withReadAhead(blocks) } })
+    }
+
+    /// The field shows four decimals and hands that text back when it loses the focus. Only a number
+    /// the person changed may replace the exact edge.
+    private func edge(_ path: WritableKeyPath<DiscProfile, Double>) -> Binding<Double> {
+        Binding(get: { edit[keyPath: path] }, set: { typed in
+            if typed.formatted(Self.millimetres) != edit[keyPath: path].formatted(Self.millimetres) { edit[keyPath: path] = typed }
+        })
+    }
+
     private func note(_ text: String) -> some View {
         Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// `Code 97:26.66 · HL-DT-ST BD-RE BP71N · measured 23 Dec 2026 · ±0.3°`
+    /// `Code 97:26.66 · ±0.3°`
     private var facts: String {
-        let date = profile.measuredAt.flatMap { try? Date($0, strategy: .iso8601) }
-        return [profile.mediaId.isEmpty ? nil : DiscSetupCopy.code(profile.mediaId), profile.drive,
-                (date?.formatted(date: .abbreviated, time: .omitted)).map(DiscSetupCopy.measured(on:)),
-                profile.rmsDeg.map { String(format: "±%.1f°", $0) }].compactMap { $0 }.joined(separator: " · ")
+        [profile.mediaId.isEmpty ? nil : DiscSetupCopy.code(profile.mediaId),
+         profile.rmsDeg.map { String(format: "±%.1f°", $0) }].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func export() {

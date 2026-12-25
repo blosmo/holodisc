@@ -1,5 +1,5 @@
 import { fittedSpiral, lookupStock, mediaStocks, type SpiralFit } from "./mediaStock";
-import type { TimingResult } from "./discTiming";
+import { READ_BLOCK, type TimingResult } from "./discTiming";
 import { SECTOR_TRACK_LENGTH_MM } from "./params";
 
 // One saved record per pack of discs. The same JSON works on macOS, Windows and
@@ -29,6 +29,8 @@ export interface DiscProfile {
   pitch: [number, number, number];
   /** Fine adjustment: extra rotation at the outer edge compared with the inner edge. */
   twistDeg: number;
+  /** Data blocks the drive reads past the one it is asked for. Already part of the edges. */
+  readAhead?: number;
   /** Keeps a thin band of plain data where some CD drives lose their USB connection. */
   plainRing: boolean;
   /** Set only after the person saw the test rings. */
@@ -37,6 +39,8 @@ export interface DiscProfile {
   measuredAt?: string;
   rmsDeg?: number;
 }
+
+export const MAX_READ_AHEAD = 3;
 
 const KINDS: Record<ProfileFormat, readonly string[]> = {
   cdr700: ["CD-R", "CD-RW"],
@@ -81,6 +85,25 @@ export function profileStock(profile: DiscProfile): SpiralFit {
   };
 }
 
+/**
+ * Corrects a pack from a drive that answers some data blocks late. Timing cannot show this delay.
+ * It moves the whole track along itself, which bends straight lines most near the hub: about 115°
+ * for one DVD block. Moving both edges by the same track length undoes it in every encoder.
+ */
+export function withReadAhead(profile: DiscProfile, blocks: number): DiscProfile {
+  if (profile.format === "cdr700") return profile;
+  const moved = (blocks - (profile.readAhead ?? 0)) * READ_BLOCK[profile.format];
+  const { readAhead: _, ...rest } = profile;
+  const track = fittedSpiral(profileStock(profile), 4096), probe = 4096;
+  const perSector = (a: number, b: number) => (track.locateSector(b).radiusMm - track.locateSector(a).radiusMm) / (b - a);
+  return {
+    ...rest,
+    innerMm: profile.innerMm - moved * perSector(0, probe),
+    outerMm: profile.outerMm - moved * perSector(profile.sectors - probe, profile.sectors),
+    ...(blocks ? { readAhead: blocks } : {}),
+  };
+}
+
 /** Image options for a burn that uses this profile. */
 export function profileImageOptions(profile: DiscProfile) {
   const stock = profileStock(profile);
@@ -111,6 +134,7 @@ export function checkProfile(value: unknown): DiscProfile {
     version: 1, id: p.id, name: p.name.trim(), format: p.format, kind: p.kind, mediaId: p.mediaId, source: p.source,
     sectors: p.sectors, innerMm: p.innerMm, outerMm: p.outerMm, pitch: [...p.pitch],
     twistDeg: p.twistDeg, plainRing: p.plainRing, ringsSeen: p.ringsSeen,
+    ...(p.format !== "cdr700" && Number.isInteger(p.readAhead) && inRange(p.readAhead, 1, MAX_READ_AHEAD) ? { readAhead: p.readAhead } : {}),
     ...(text(p.drive, 80) && p.drive ? { drive: p.drive } : {}),
     ...(text(p.measuredAt, 40) && p.measuredAt ? { measuredAt: p.measuredAt } : {}),
     ...(inRange(p.rmsDeg, 0, 10) ? { rmsDeg: p.rmsDeg } : {}),
@@ -124,12 +148,12 @@ export function measuredProfile(input: {
   drive?: string; measuredAt: string; result: TimingResult;
 }): DiscProfile {
   const { fit, rmsDeg } = input.result;
-  return checkProfile({
+  return matchReadAhead(checkProfile({
     version: 1, id: input.id, name: input.name, format: input.format, kind: input.kind,
     mediaId: input.mediaId ?? "", source: "measured", sectors: fit.sectors, innerMm: fit.inner, outerMm: fit.outer,
     pitch: fit.pitch, twistDeg: 0, plainRing: needsPlainRing(input.format, input.drive), ringsSeen: false,
     drive: input.drive, measuredAt: input.measuredAt, rmsDeg,
-  });
+  }));
 }
 
 const sameCode = (a: DiscProfile, kind: string, mediaId: string) => {
@@ -176,6 +200,29 @@ function trackGapDeg(a: SpiralFit, b: SpiralFit) {
 export function measuredProduct(profile: DiscProfile) {
   const same = discLibrary.filter((p) => p.kind === profile.kind && trackGapDeg(profileStock(p), profileStock(profile)) <= 30);
   return same.length === 1 ? same[0] : undefined;
+}
+
+/**
+ * Finds a late drive without asking: a known product fits closely, but only after whole blocks are
+ * removed. Different products lie hundreds of degrees apart, so a close fit is no accident.
+ */
+export function matchReadAhead(profile: DiscProfile): DiscProfile {
+  if (profile.format === "cdr700") return profile;
+  const products = discLibrary.filter((p) => p.kind === profile.kind).map(profileStock);
+  const nearest = (p: DiscProfile) => Math.min(...products.map((product) => trackGapDeg(product, profileStock(p))));
+  if (nearest(profile) <= 30) return profile;
+  for (let blocks = 1; blocks <= MAX_READ_AHEAD; blocks++) {
+    const moved = withReadAhead(profile, blocks);
+    if (nearest(moved) <= 10) return moved;
+  }
+  return profile;
+}
+
+/** Where a pack's track comes from, in words. */
+export function packSource(profile: DiscProfile): string {
+  if (profile.source === "measured") return profile.drive ? `Measured in ${profile.drive}` : "Measured in your drive";
+  const product = discLibrary.find((p) => p.kind === profile.kind && p.sectors === profile.sectors && trackGapDeg(profileStock(p), profileStock(withReadAhead({ ...profile, twistDeg: 0 }, 0))) < 1);
+  return product ? `From the list: ${product.name}` : "From the list";
 }
 
 /** Rings alone. They look the same with any track geometry, so they test contrast only. */

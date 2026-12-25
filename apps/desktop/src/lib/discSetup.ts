@@ -1,6 +1,7 @@
 import { measureSpiral, TimingError, type TimingReply, type TimingResult } from "@holodisc/optical/discTiming";
-import { measurementReady, needsPlainRing, setupRingField, type ProfileFormat } from "@holodisc/optical/discProfiles";
+import { discLibrary, measurementReady, needsPlainRing, setupRingField, type ProfileFormat } from "@holodisc/optical/discProfiles";
 import type { ComposedStudioField } from "./studioEngine";
+import { appVersion } from "./appVersion";
 import type { BurnProgress, DiscProbe, FinishedDisc, HologramStreamSpec } from "../tauriBridge";
 
 /** Everything setup needs from the drive. Tests supply a simulated one. */
@@ -19,10 +20,27 @@ export const readSpeeds: Record<ProfileFormat, readonly number[]> = {
   bdr: [17984, 26976, 8992],
 };
 
+/** One measurement for a bug report. It holds no serial number and stays on this computer until the person saves it. */
+export interface TimingLog {
+  holodisc: string;
+  system: string;
+  disc: FinishedDisc;
+  steps: ({ kBps: number } | { lbas: number[]; ms: TimingReply })[];
+  error?: { code: string; message: string };
+}
+
+export const timingLog = (disc: FinishedDisc, system = navigator.userAgent): TimingLog =>
+  ({ holodisc: appVersion, system, disc, steps: [] });
+
+export function logProblem(log: TimingLog, error: unknown): TimingLog {
+  const message = error instanceof Error ? error.message : String(error);
+  return { ...log, error: { code: error instanceof TimingError ? error.code : "drive", message } };
+}
+
 /** Runs the shared planner. It picks every sector; the host only times the reads. */
 export async function measureDisc(
   host: Pick<SetupHost, "time">, driveId: string, disc: Pick<FinishedDisc, "format" | "readable" | "capacity">,
-  onProgress: (fraction: number) => void, signal?: AbortSignal,
+  onProgress: (fraction: number) => void, signal?: AbortSignal, log?: TimingLog,
 ): Promise<TimingResult> {
   const job = measureSpiral({ format: disc.format, readable: disc.readable, capacity: disc.capacity, speeds: readSpeeds[disc.format] });
   let kbps: number | undefined;
@@ -33,10 +51,13 @@ export async function measureDisc(
     onProgress(value.progress);
     if (value.type === "speed") {
       kbps = value.kBps;
+      log?.steps.push({ kBps: value.kBps });
       step = job.next([]);
     } else {
       // The first read after a speed change carries it, in the same drive session.
-      step = job.next(await host.time(driveId, value.lbas, kbps));
+      const ms = await host.time(driveId, value.lbas, kbps);
+      log?.steps.push({ lbas: value.lbas, ms });
+      step = job.next(ms);
       kbps = undefined;
     }
   }
@@ -74,9 +95,30 @@ export function setupPreview(format: ProfileFormat, rings: boolean): ComposedStu
 export function setupProblem(error: unknown): { text: string; useList: boolean } {
   if (error instanceof TimingError) {
     if (error.code === "unreadable") return { text: setupCopy.tooShort, useList: false };
-    return { text: setupCopy.cannotMeasure, useList: true };
+    return { text: error.code === "slow" ? setupCopy.tooSlow : setupCopy.cannotMeasure, useList: true };
   }
   return { text: error instanceof Error ? error.message : String(error), useList: false };
+}
+
+/** The disc types of the product list, for its filter. */
+export const discTypes: { format: ProfileFormat; name: string }[] = [
+  { format: "cdr700", name: "CD" }, { format: "dvdr", name: "DVD" }, { format: "bdr", name: "Blu-ray" },
+];
+
+/** The products to choose from. A disc in the drive allows only its own type. */
+export function listProducts({ kind, format, type, query }: {
+  kind: string | null; format: ProfileFormat | null; type: ProfileFormat | null; query: string;
+}) {
+  const known = discLibrary.some((p) => p.kind === kind);
+  const words = query.trim().toLowerCase();
+  const fits = discLibrary.filter((p) => (!known || p.kind === kind) && (!format || p.format === format));
+  const types = discTypes.filter((t) => fits.some((p) => p.format === t.format));
+  return {
+    /** Empty when there is nothing to filter. */
+    types: types.length > 1 ? types : [],
+    products: fits.filter((p) => (types.length < 2 || !type || p.format === type)
+      && `${p.name} ${p.hub} ${p.mediaId} ${p.kind}`.toLowerCase().includes(words)),
+  };
 }
 
 /** The disc type setup works with. A closed disc can answer as CD-ROM, DVD-ROM or BD-ROM. */
@@ -146,10 +188,16 @@ export const setupCopy = {
   saved: (name: string) => `HoloDisc saved this pack as “${name}” and uses it when you burn.`,
   noRings: "HoloDisc measured this pack, but its discs don't show a clear picture in this drive. Try another brand.",
   cannotMeasure: "This drive couldn't measure the disc. Choose the product from the list.",
-  tooShort: "The disc has too little data to measure. Use a full disc from the same pack.",
+  tooSlow: "This drive couldn't read the disc fast enough to measure it. Choose the product from the list.",
+  logHint: "Send us the timing log so we can find out why.",
+  saveLog: "Save timing log",
+  packSetsTrack: "The disc pack sets the track. To change Twist, open Settings → Optical Drive → Disc packs → Adjust.",
+  tooShort: "This disc is only partly filled, so HoloDisc can't measure it. Use a full disc from the same pack, or put in a blank one to burn a test disc.",
   setUpFirst: "Set up this pack first",
   setUpFirstText: "Without it, your picture can come out twisted.",
   adjust: "Adjust",
+  readAhead: "Drive delay",
+  readAheadText: "Is the whole picture swirled around the hub? Choose 1 block and burn again.",
   twist: "Straight lines still curve? Move Twist a few degrees and burn again.",
   plainRing: "Leaves a thin plain ring in the picture. Some CD drives disconnect without it.",
 };

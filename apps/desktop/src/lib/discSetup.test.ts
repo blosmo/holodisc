@@ -5,7 +5,7 @@ import { mediaStocks } from "@holodisc/optical/mediaStock";
 import { TimingError } from "@holodisc/optical/discTiming";
 import { carrierLibrary } from "@holodisc/optical/gratingSolver";
 import { activeProfile, chooseDiscProfile, deleteDiscProfile, parseStore, readStore, saveDiscProfile } from "./discProfileStore";
-import { measureDisc, packName, setupImageSpec, setupProblem, setupState } from "./discSetup";
+import { listProducts, logProblem, measureDisc, packName, setupCopy, setupImageSpec, setupProblem, setupState, timingLog } from "./discSetup";
 
 const truth = mediaStocks["maxell-cd-r-700"];
 const disc = { format: "cdr700" as const, readable: 352000, capacity: truth.sectors };
@@ -49,6 +49,18 @@ describe("disc setup", () => {
     expect(error).toBeInstanceOf(TimingError);
     expect(setupProblem(error).useList).toBe(true);
     expect(setupProblem("Drive unplugged")).toEqual({ text: "Drive unplugged", useList: false });
+  });
+
+  it("keeps every read of a failed measurement for the timing log", async () => {
+    const found = { ...disc, kind: "CD-R", mediaId: "97:26.66", drive: "BP71N" };
+    const log = timingLog(found, "Linux");
+    const error = await measureDisc({ time: async (_, lbas) => lbas.map(() => null) }, "d", found, () => {}, undefined, log).catch((e) => e);
+    expect(setupProblem(error)).toEqual({ text: setupCopy.tooSlow, useList: true });
+    const saved = JSON.parse(JSON.stringify(logProblem(log, error)));
+    expect(saved).toMatchObject({ system: "Linux", disc: found, error: { code: "slow" } });
+    expect(saved.steps[0]).toEqual({ kBps: 2822 });
+    expect(saved.steps[1].ms).toHaveLength(saved.steps[1].lbas.length);
+    expect(logProblem(log, "Drive unplugged").error).toEqual({ code: "drive", message: "Drive unplugged" });
   });
 
   it("burns four full rings with the plain ring only on the drive that needs it", () => {
@@ -98,6 +110,25 @@ describe("the next step", () => {
   it("gives every pack its own name", () => {
     expect(packName("CD-R pack", [])).toBe("CD-R pack");
     expect(packName("CD-R pack", ["cd-r pack", "CD-R pack 2"])).toBe("CD-R pack 3");
+  });
+});
+
+describe("the product list", () => {
+  const list = (more = {}) => listProducts({ kind: null, format: null, type: null, query: "", ...more });
+
+  it("filters by disc type", () => {
+    expect(list().types.map((t) => t.name)).toEqual(["CD", "DVD", "Blu-ray"]);
+    expect(list().products).toHaveLength(discLibrary.length);
+    const parts = list().types.map((t) => list({ type: t.format }).products);
+    for (const part of parts) expect(new Set(part.map((p) => p.format)).size).toBe(1);
+    expect(parts.flat()).toHaveLength(discLibrary.length);
+    expect(list({ type: "dvdr", query: "verbatim" }).products.every((p) => p.format === "dvdr")).toBe(true);
+  });
+
+  it("lets the disc in the drive decide", () => {
+    const dvd = list({ kind: "DVD-R", format: "dvdr", type: "bdr" });
+    expect(dvd.types).toEqual([]);
+    expect(new Set(dvd.products.map((p) => p.kind))).toEqual(new Set(["DVD-R"]));
   });
 });
 

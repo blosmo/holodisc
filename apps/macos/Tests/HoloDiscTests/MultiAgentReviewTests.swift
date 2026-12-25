@@ -94,6 +94,22 @@ struct MultiAgentReviewTests {
         #expect(reloaded.config(for: .codex).enabledForReview == true)
     }
 
+    @Test("A saved older model moves to the current one", arguments: [
+        (AgentSubscriptionProvider.codex, "gpt-6.2-astra", "gpt-6.3-astra"), (.codex, "gpt-6.2-sol", "gpt-6.2-sol"),
+        (.claude, "claude-sonnet-5-5", "claude-sonnet-5-6"), (.claude, "claude-opus-5-5", "claude-opus-5-6"),
+        (.claude, "claude-fable-5-2", "claude-fable-5-2"), (.claude, "", ""),
+    ])
+    func savedModelMovesToTheCurrentOne(_ provider: AgentSubscriptionProvider, _ old: String, _ new: String) {
+        let url = FileManager.default.temporaryDirectory.appending(path: "holodisc-models-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AgentSubscriptionStore(fileURL: url)
+        store.save(AgentSubscriptionConfig(modelOverride: old), for: provider)
+        #expect(store.config(for: provider).modelOverride == new)
+        #expect(store.allConfigs()[provider]?.modelOverride == new)
+        #expect(provider.normalizedModelOverride(old) == new && provider.modelChoices.contains { $0.id == new })
+        #expect(provider.modelChoices.first?.id == "")
+    }
+
     @Test("HologramReviewRenderer generates valid multi-angle and anaglyph/depth PNG pack")
     func nativeReviewPackRendering() throws {
         let dir = FileManager.default.temporaryDirectory

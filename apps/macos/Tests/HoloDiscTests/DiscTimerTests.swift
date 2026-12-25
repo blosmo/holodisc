@@ -100,14 +100,57 @@ struct DiscTimerTests {
         }
     }
 
-    @Test func refusesAShortDisc() throws {
-        let disc = try SimulatedDisc(maxell(), recorded: 5000)
+    /// A drive that needs seconds for each read must not hold one step for minutes.
+    @Test func aSlowDriveCannotHoldAStep() throws {
+        let disc = try SimulatedDisc(maxell(), recorded: 350_000)
+        var timer = makeTimer(disc)
+        timer.stepLimit = 200 // Two or three simulated reads.
+        var steps: [DiscTimingLog.Step] = []
         do {
-            _ = try makeTimer(disc).measure(.init(format: .cd, readable: 5000, capacity: 359_844))
-            Issue.record("A short disc must not give a profile")
+            _ = try timer.measure(.init(format: .cd, readable: 350_000, capacity: 359_844), record: { steps.append($0) })
+            Issue.record("A slow drive must not give a profile")
+        } catch DiscTimingError.failed(let code, _) { #expect(code == "slow") }
+        let reads = steps.compactMap { if case .read(let lbas, let ms) = $0 { (lbas, ms) } else { nil } }
+        #expect(steps.first == .speed(kBps: 2822) && reads.count == 4)
+        for (lbas, ms) in reads {
+            let answered = ms.prefix { $0 != nil }.count
+            #expect(ms.count == lbas.count && (1..<10).contains(answered))
+            #expect(ms.dropFirst(answered).allSatisfy { $0 == nil }, "no read after the limit")
+        }
+        #expect(disc.log.filter { $0[0] == 0xA8 }.count == reads.flatMap(\.1).compactMap { $0 }.count)
+        #expect(disc.log.last?[0] == 0xBB, "the drive gets its read speed back")
+    }
+
+    /// The same fields as `TimingLog` in `desktop/src/lib/discSetup.ts`.
+    @Test func theTimingLogHasTheSharedShape() throws {
+        func object(_ log: DiscTimingLog) throws -> [String: Any] {
+            try #require(JSONSerialization.jsonObject(with: log.exported()) as? [String: Any])
+        }
+        let disc = FinishedDisc(format: .dvd, kind: "DVD-R", mediaId: nil, drive: "V P", readable: 9, capacity: 10)
+        let log = DiscTimingLog(disc: disc, steps: [.speed(kBps: 5540), .read(lbas: [1, 2], ms: [3.5, nil])],
+                                error: DiscTimingError.failed(code: "slow", message: "Too slow"))
+        let saved = try object(log)
+        #expect(Set(saved.keys) == ["holodisc", "system", "disc", "steps", "error"])
+        #expect(saved["holodisc"] is String && (saved["system"] as? String)?.hasPrefix("macOS ") == true)
+        #expect(saved["disc"] as? NSDictionary == ["format": "dvdr", "kind": "DVD-R", "mediaId": NSNull(), "drive": "V P",
+                                                    "readable": 9, "capacity": 10])
+        #expect(saved["steps"] as? NSArray == [["kBps": 5540], ["lbas": [1, 2], "ms": [3.5, NSNull()]] as [String: Any]])
+        #expect(saved["error"] as? NSDictionary == ["code": "slow", "message": "Too slow"])
+        let other = try object(.init(disc: disc, steps: [], error: BurnError.noMedium))
+        #expect((other["error"] as? [String: String])?["code"] == "drive")
+    }
+
+    /// The setup window shows "unreadable" as `tooShort`. The second disc is 79% full.
+    @Test(arguments: [5000, 284_276])
+    func refusesAPartlyFilledDiscWithoutReadingIt(_ readable: Int) throws {
+        let disc = try SimulatedDisc(maxell(), recorded: readable)
+        do {
+            _ = try makeTimer(disc).measure(.init(format: .cd, readable: readable, capacity: 359_844))
+            Issue.record("A partly filled disc must not give a profile")
         } catch DiscTimingError.failed(let code, _) {
             #expect(code == "unreadable")
         }
+        #expect(!disc.log.contains { $0[0] == 0xA8 })
     }
 
     @Test func refusesADiscTypeThatIsSwitchedOff() throws {
@@ -397,6 +440,39 @@ struct DiscTimerTests {
             let text = DriveIssue.text(for: error)
             #expect(DriveIssue(text) == .problem(text))
         }
+    }
+
+    /// A failure sends the log once. A cancel sends none, and a refusal before the first step has nothing to send.
+    @Test func onlyAFailedMeasurementSendsALog() async throws {
+        func logs(recorded: Int = 350_000, cancelled: Bool = false, _ answer: @escaping @Sendable ([UInt8]) -> SCSIResult?) async -> [DiscTimingLog] {
+            let sent = OSAllocatedUnfairLock(initialState: [DiscTimingLog]())
+            let job = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+            let burner = OpticalBurner(hardware: .init(
+                drives: { [Bench.drive] },
+                open: { _ in
+                    let maxell = try #require(DiscProfile.library.first { $0.id == "library:maxell-cd-r-700" })
+                    let disc = try SimulatedDisc(maxell, recorded: recorded)
+                    disc.onExecute = { cdb in
+                        if cancelled, cdb[0] == 0xA8 { job.withLock { $0 }?.cancel() }
+                        return answer(cdb)
+                    }
+                    return disc
+                },
+                unmount: { _ in }, settle: MediaSettle(requiredSeconds: 0)))
+            let task = Task {
+                while job.withLock({ $0 }) == nil { await Task.yield() }
+                _ = try? await burner.measure(Bench.drive) { if case .failed(let log) = $0 { sent.withLock { $0.append(log) } } }
+            }
+            job.withLock { $0 = task }
+            await task.value
+            return sent.withLock { $0 }
+        }
+        let silent = await logs { $0[0] == 0xA8 ? .check(0x3, 0x11, 0) : nil }
+        #expect(silent.count == 1 && silent.first?.error.code == "slow" && silent.first?.disc.mediaId == "97:26.66")
+        let gone = await logs { $0[0] == 0xA8 ? SCSIResult(ioReturn: kIOReturnNoDevice, status: 0, sense: nil, transferred: 0) : nil }
+        #expect(gone.count == 1 && gone.first?.error.code == "drive" && gone.first?.steps.count == 2)
+        #expect(await logs(cancelled: true) { $0[0] == 0xA8 ? .check(0x3, 0x11, 0) : nil }.isEmpty)
+        #expect(await logs(recorded: 284_276) { _ in nil }.isEmpty)
     }
 
     @Test func stoppingEndsTheWait() async throws {
