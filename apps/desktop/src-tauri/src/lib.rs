@@ -665,18 +665,38 @@ fn body_bytes(body: &tauri::ipc::InvokeBody) -> Result<Vec<u8>, String> {
     }
 }
 
+/// Import lists files by extension, so a name typed without one still gets it.
+fn with_extension(path: &std::path::Path, ext: &str) -> std::path::PathBuf {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".");
+    name.push(ext);
+    name.into()
+}
+
 /// Asks where to save a small exported file, then writes it. Returns the path, or nothing when the person cancels.
 /// The webview would put a download in the Downloads folder without a word.
 #[tauri::command]
-async fn save_export(app: tauri::AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+async fn save_export(app: tauri::AppHandle, window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
     let name = request.headers().get("x-file-name").and_then(|v| v.to_str().ok()).map(decode_header_path)
         .ok_or("Missing file name")?;
     let bytes = body_bytes(request.body())?;
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(picked) = app.dialog().file().set_file_name(&name).blocking_save_file() else {
+        let ext = name.rsplit_once('.').map(|(_, ext)| ext).ok_or("Missing file type")?;
+        // Without an owner, the save window can hide behind HoloDisc.
+        let dialog = app.dialog().file().set_parent(&window).set_file_name(&name)
+            .add_filter(format!("{} file", ext.to_uppercase()), &[ext]);
+        let Some(picked) = dialog.blocking_save_file() else {
             return Ok(None);
         };
-        let path = picked.into_path().map_err(|e| e.to_string())?;
+        let picked = picked.into_path().map_err(|e| e.to_string())?;
+        let path = with_extension(&picked, ext);
+        // The save window asked about the name as typed, not about the name with the extension.
+        if path != picked && path.exists() {
+            return Err(format!("{} already exists. Choose another name.", path.display()));
+        }
         fs::write(&path, bytes).map(|()| Some(path.display().to_string())).map_err(|e| format!("Could not save {}: {e}", path.display()))
     })
     .await
@@ -922,7 +942,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod export_tests {
-    use super::body_bytes;
+    use super::{body_bytes, with_extension};
+    use std::path::{Path, PathBuf};
     use tauri::ipc::InvokeBody;
 
     #[test]
@@ -930,5 +951,11 @@ mod export_tests {
         assert_eq!(body_bytes(&InvokeBody::Raw(vec![0, 127, 255])), Ok(vec![0, 127, 255]));
         assert_eq!(body_bytes(&InvokeBody::Json(serde_json::json!([0, 127, 255]))), Ok(vec![0, 127, 255]));
         assert!(body_bytes(&InvokeBody::Json(serde_json::json!({ "a": 1 }))).is_err());
+    }
+
+    #[test]
+    fn a_typed_name_gets_the_extension_once() {
+        assert_eq!(with_extension(Path::new("/a/My 4.7 GB pack"), "json"), PathBuf::from("/a/My 4.7 GB pack.json"));
+        assert_eq!(with_extension(Path::new("/a/p.holodisc-disc.JSON"), "json"), PathBuf::from("/a/p.holodisc-disc.JSON"));
     }
 }
