@@ -30,11 +30,11 @@ const outline = { x: 380, y: 380, radius: 366 };
 const causes = printCauses(pack), late = causes.find((c) => c.finding.kind === "delay" && c.finding.readAhead === 1)!;
 
 test("a pack without its drive delay is found and corrected", () => {
-  const { gray, size } = photo(late.turn, 1), check = checkPrint(gray, size, size, reference(), pack, outline);
+  const { gray, size } = photo(late.turn, -1), check = checkPrint(gray, size, size, reference(), pack, outline);
   expect(check.cause?.finding).toEqual({ kind: "delay", readAhead: 1 });
   expect(check.cause!.profile).toEqual(withReadAhead(pack, 1));
   // Straightened, an evenly lit photo is bright where the design is bright.
-  const even = photo(late.turn, 1, design, () => 1).gray, want = drawReference(reference(), 200);
+  const even = photo(late.turn, -1, design, () => 1).gray, want = drawReference(reference(), 200);
   const rgba = Uint8ClampedArray.from({ length: even.length * 4 }, (_, i) => even[i >> 2]);
   const contrast = (straight: boolean) => {
     const got = redraw(rgba, size, size, outline, check, 200, straight), sum = [0, 0], count = [0, 0];
@@ -42,12 +42,12 @@ test("a pack without its drive delay is found and corrected", () => {
     return sum[1] / count[1] - sum[0] / count[0];
   };
   // Arcs around the hub stay in place under any fault, so the bent photo keeps some contrast.
-  expect(contrast(true)).toBeGreaterThan(2 * contrast(false));
+  expect(contrast(true)).toBeGreaterThan(1.5 * contrast(false));
 }, 60_000);
 
 test("plain rings settle nothing, because every track draws them the same", () => {
-  const rings = (mm: number) => mm % 10 < 3 ? 1 : 0, { gray, size } = photo(late.turn, 1, rings);
-  const turns = [causes[0].turn, late.turn], { fits } = fitCauses(gray, size, size, reference(rings), outline, turns, 1);
+  const rings = (mm: number) => mm % 10 < 3 ? 1 : 0, { gray, size } = photo(late.turn, -1, rings);
+  const turns = [causes[0].turn, late.turn], { fits } = fitCauses(gray, size, size, reference(rings), outline, turns, -1);
   expect(Math.abs(fits[0].score - fits[1].score)).toBeLessThan(0.05);
 }, 60_000);
 

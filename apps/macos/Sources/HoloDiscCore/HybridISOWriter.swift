@@ -1590,8 +1590,9 @@ final class ParallelClusterPipeline: @unchecked Sendable {
                             } else {
                                 let ri = min(rBins - 1, max(0, Int(((rDesign - rMin) / rSpan) * Double(rBins))))
                                 let frac = (rDesign - rMin) / rSpan
-                                let rawTheta = (rPhys - dvdGeom.r0) / dvdGeom.b
-                                var th = (rawTheta + shearRad * frac).truncatingRemainder(dividingBy: twoPi)
+                                // The track runs clockwise, seen from the shiny side.
+                                let rawTheta = -(rPhys - dvdGeom.r0) / dvdGeom.b
+                                var th = (rawTheta - shearRad * frac).truncatingRemainder(dividingBy: twoPi)
                                 if th < 0 { th += twoPi }
                                 let ai = min(aBins - 1, max(0, Int((th / twoPi) * Double(aBins))))
                                 let b = Double(brightness[ri * aBins + ai])

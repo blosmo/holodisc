@@ -27,13 +27,23 @@ struct PrintCheckTests {
         return field
     }
 
-    private func saved(_ pack: DiscProfile? = nil, id: UUID = UUID()) throws -> BurnedPrint {
+    private func saved(_ pack: DiscProfile? = nil, id: UUID = UUID(), clockwise: Bool? = true) throws -> BurnedPrint {
         let picture = BurnedPrint.picture(field(), on: 24...58, printed: 24...58)
-        let data = try JSONSerialization.data(withJSONObject: [
-            "id": id.uuidString, "pack": JSONSerialization.jsonObject(with: JSONEncoder().encode(pack ?? self.pack)),
+        var json: [String: Any] = [
+            "id": id.uuidString, "pack": try JSONSerialization.jsonObject(with: JSONEncoder().encode(pack ?? self.pack)),
             "picture": picture.base64EncodedString(),
-        ])
-        return try JSONDecoder().decode(BurnedPrint.self, from: data)
+        ]
+        json["clockwise"] = clockwise
+        return try JSONDecoder().decode(BurnedPrint.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    @Test func aDVDCopyFromBefore235IsTurnedAroundOnce() throws {
+        let new = [UInt8](try saved().picture), old = try saved(clockwise: nil)
+        let row = { (ring: Int) in Array(new[ring * 360..<(ring + 1) * 360]) }
+        #expect([UInt8](old.picture) == (0..<100).flatMap { row($0).reversed() } && [UInt8](old.picture) != new)
+        #expect(try JSONDecoder().decode(BurnedPrint.self, from: JSONEncoder().encode(old)) == old)
+        let cd = DiscProfile.library.first { $0.kind == "CD-R" }!
+        #expect([UInt8](try saved(cd, clockwise: nil).picture) == new)
     }
 
     // MARK: The kept copy
@@ -187,7 +197,7 @@ struct PrintCheckTests {
             Y *= d * 1.02
             let mm = (X * X + Y * Y).squareRoot(), a = atan2(Y, X), ring = Int(((mm - 24) / 34 * 100).rounded(.down))
             var v = 90 + 40 * cos(2 * a) + Double((x * 7919 + y * 104_729) % 17)
-            if (0..<100).contains(ring), design(mm, a * 180 / .pi + 33 + turn[ring]) { v += 50 * cos(a - 1) }
+            if (0..<100).contains(ring), design(mm, -a * 180 / .pi + 33 + turn[ring]) { v += 50 * cos(a - 1) }
             gray[y * side + x] = UInt8(max(0, min(255, v)))
         } }
         let provider = try #require(CGDataProvider(data: Data(gray) as CFData))

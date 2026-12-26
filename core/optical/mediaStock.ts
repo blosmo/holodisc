@@ -127,7 +127,9 @@ export function fittedSpiral(fit: SpiralFit, steps = 262144) {
     distance[i + 1] = distance[i] + 2 * Math.PI * (inner + span * x) * dt;
   }
   const scale = distance[steps] / (sectorLengthMm * sectors);
-  const sign = fit.format === "dvdr" ? 1 : -1;
+  // Every recorder writes clockwise, seen from the shiny side. DVD images before 2.3.5 wound the other
+  // way and printed mirrored. DVD packs and trims were set on those, so their twist turns with the picture.
+  const twist = fit.format === "dvdr" ? -correction : correction;
   let i = 0;
   function locateSector(sector: number) {
     if (!(sector >= 0 && sector <= sectors))
@@ -149,11 +151,10 @@ export function fittedSpiral(fit: SpiralFit, steps = 262144) {
     return {
       radiusMm,
       thetaRad:
-        sign *
-          2 *
+        -2 *
           Math.PI *
           ((turns[i] + u * (turns[i + 1] - turns[i])) / scale) +
-        (correction * (radiusMm - inner) * Math.PI) / 180,
+        (twist * (radiusMm - inner) * Math.PI) / 180,
     };
   }
   return {

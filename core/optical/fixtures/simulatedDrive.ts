@@ -2,14 +2,14 @@ import { fittedSpiral, type SpiralFit } from "../mediaStock";
 
 /** How long after a sector starts its read completes, in sectors. */
 export const READ_LAG = { cdr700: 211 / 98, dvdr: 16, bdr: 32 };
-export const spiralDegrees = (fit: Pick<SpiralFit, "format">, spiral: ReturnType<typeof fittedSpiral>, n: number) =>
-  (fit.format === "dvdr" ? 1 : -1) * spiral.locateSector(n).thetaRad * 180 / Math.PI;
+export const spiralDegrees = (spiral: ReturnType<typeof fittedSpiral>, n: number) =>
+  -spiral.locateSector(n).thetaRad * 180 / Math.PI;
 
 /** Largest angle error after removing whole-disc rotation, which has no visible effect. */
 export function twistBetween(truth: SpiralFit, fit: object, readable: number) {
   const a = fittedSpiral(truth), b = fittedSpiral({ ...truth, ...fit });
   const off = Array.from({ length: 60 }, (_, i) => readable * (0.02 + 0.95 * i / 59))
-    .map((n) => spiralDegrees(truth, b, n) - spiralDegrees(truth, a, n));
+    .map((n) => spiralDegrees(b, n) - spiralDegrees(a, n));
   const middle = (Math.max(...off) + Math.min(...off)) / 2;
   return Math.max(...off.map((v) => Math.abs(v - middle)));
 }
@@ -38,7 +38,7 @@ export function simulatedDrive(truth: SpiralFit, drive: DriveFaults = {}) {
       const period = base * (1 + drift * Math.sin(clock / 60000));
       // A seek takes 1.2 to 6 turns, then the drive waits for the sector to pass.
       const earliest = turned + 1.2 + 4.5 * random();
-      const angle = spiralDegrees(truth, track, lba + lag) / 360;
+      const angle = spiralDegrees(track, lba + lag) / 360;
       const next = Math.ceil(earliest - angle) + angle;
       clock += (next - turned) * period;
       turned = next;

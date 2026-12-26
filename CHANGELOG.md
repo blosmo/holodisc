@@ -4,6 +4,12 @@ All notable changes to HoloDisc are documented in this file. Format follows [Kee
 
 ## [Unreleased]
 
+## [2.3.5] - 2026-12-26
+
+- **Mirrored DVDs** — DVD pictures came out as a mirror image, so text read backwards. HoloDisc now prints them the right way round on Mac, Windows and Linux. CDs and Blu-rays were never affected. Your DVD packs still work.
+- **Thanks** — A burn report helped us find this. If you sent one without an email address, we can't reply, so please update and try again.
+- **Not burned yet** — We checked the fix on the disc image. We haven't burned a real DVD with it. If yours still looks wrong, send a burn report.
+
 ## [2.3.4] - 2026-12-25
 
 - **Find the cause** — Did your picture come out swirled or twisted? After the burn, choose **Distorted image**, press **Find the cause** and add a photo of the disc. HoloDisc compares the photo with your design and tells you what is wrong with the disc pack. Press **Fix this pack** and your next burn uses the corrected pack.

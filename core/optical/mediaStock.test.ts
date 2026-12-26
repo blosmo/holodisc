@@ -91,3 +91,18 @@ test("each ISO renderer uses the requested fit for artwork", () => {
     );
   }
 });
+
+test("a picture reads on every disc the way it was drawn", () => {
+  // The recorder moves clockwise, seen from the shiny side. Angles in a design grow counterclockwise.
+  // So the next sector on every disc must sit at a smaller angle, or the print is mirrored.
+  for (const fit of Object.values(mediaStocks)) {
+    const g = fittedSpiral(fit), step = fit.sectorLengthMm / fit.inner;
+    expect(g.locateSector(1).thetaRad - g.locateSector(0).thetaRad, fit.kind).toBeCloseTo(-step, 2);
+  }
+});
+
+test("a DVD twist turns with its picture, so older packs stay straight", () => {
+  const fit = mediaStocks.tyg03, at = (correctionDegPerMm: number) => fittedSpiral({ ...fit, correctionDegPerMm }).locateSector(1_000_000);
+  const { radiusMm, thetaRad } = at(1);
+  expect(thetaRad - at(0).thetaRad).toBeCloseTo((-(radiusMm - fit.inner) * Math.PI) / 180, 9);
+});

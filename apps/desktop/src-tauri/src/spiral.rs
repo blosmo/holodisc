@@ -21,15 +21,15 @@ pub struct SpiralFit {
 
 pub struct FittedSpiral {
     fit: SpiralFit,
-    /// 1 for DVD, −1 for CD.
-    sign: f64,
+    /// −1 for DVD, 1 for CD and Blu-ray. DVD packs were set on mirrored prints.
+    twist_sign: f64,
     distance: Vec<f64>,
     turns: Vec<f64>,
     scale: f64,
 }
 
 impl FittedSpiral {
-    pub fn new(fit: SpiralFit, sign: f64) -> Result<Self, String> {
+    pub fn new(fit: SpiralFit, twist_sign: f64) -> Result<Self, String> {
         let SpiralFit { sectors, sector_length_mm, inner, outer, pitch: [a, b, c], correction_deg_per_mm } = fit;
         let span = outer - inner;
         let finite = [inner, outer, sector_length_mm, a, b, c, correction_deg_per_mm].iter().all(|v| v.is_finite());
@@ -47,10 +47,11 @@ impl FittedSpiral {
             distance[i + 1] = distance[i] + 2.0 * std::f64::consts::PI * (inner + span * x) * dt;
         }
         let scale = distance[STEPS] / (sector_length_mm * sectors as f64);
-        Ok(Self { fit, sign, distance, turns, scale })
+        Ok(Self { fit, twist_sign, distance, turns, scale })
     }
 
-    /// Radius in mm and unwrapped angle in radians. Clamped to the fitted length.
+    /// Radius in mm and unwrapped angle in radians. The track runs clockwise, seen from the
+    /// shiny side, on every disc. Clamped to the fitted length.
     pub fn locate(&self, sector: f64) -> (f64, f64) {
         let d = sector.clamp(0.0, self.fit.sectors as f64) * self.fit.sector_length_mm * self.scale;
         let i = self.distance.partition_point(|&v| v < d).clamp(1, STEPS) - 1;
@@ -58,7 +59,7 @@ impl FittedSpiral {
         let radius = self.fit.inner + (self.fit.outer - self.fit.inner) * ((i as f64 + u) / STEPS as f64);
         let turns = (self.turns[i] + u * (self.turns[i + 1] - self.turns[i])) / self.scale;
         let twist = (self.fit.correction_deg_per_mm * (radius - self.fit.inner)).to_radians();
-        (radius, self.sign * TAU * turns + twist)
+        (radius, self.twist_sign * twist - TAU * turns)
     }
 
     pub fn inner_mm(&self) -> f64 {

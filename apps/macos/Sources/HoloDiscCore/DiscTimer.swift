@@ -426,14 +426,13 @@ public final class SimulatedDisc: MMCTransport {
             clock += 0.4
             return clock
         }
-        let sign: Double = track.fit.format == .dvdr47 ? 1 : -1
         // The drive reads this far before it can answer: a DVD block, a whole Blu-ray cluster.
         let end = switch track.fit.format {
         case .cdr700: lba + 211.0 / 98
         case .dvdr47: lba + 16
         case .bdr25: ((lba / Double(BD.sectorsPerCluster)).rounded(.down) + 1) * Double(BD.sectorsPerCluster)
         }
-        let angle = sign * track.locate(sector: end, hint: &hint).theta / (2 * .pi)
+        let angle = -track.locate(sector: end, hint: &hint).theta / (2 * .pi)
         let period = 18.4 * (1 + 0.002 * sin(clock / 60000))
         // A seek takes 1.2 to 6 turns, then the drive waits for the sector to pass.
         let earliest = turned + 1.2 + 4.5 * random()

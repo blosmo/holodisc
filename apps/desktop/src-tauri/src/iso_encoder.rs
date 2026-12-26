@@ -292,10 +292,9 @@ impl DvdSpiralGeometry {
                 break;
             }
         }
-        // DVD-R spiral angle `+(r - r0) / b`, growing as the track winds outward. This matches
-        // the macOS `HybridISOWriter` DVD-R branch (`rawTheta = (rPhys - r0) / b`) and the TS
-        // `DvdTrackGeometry.locateSector`. BD-R keeps its own clockwise `-(r - r0) / b` spiral.
-        let spiral_angle = (r - self.r0) / self.b;
+        // The track runs clockwise, seen from the shiny side, like CD and BD-R. The macOS
+        // `HybridISOWriter` DVD-R branch and the TS `DvdTrackGeometry.locateSector` do the same.
+        let spiral_angle = -(r - self.r0) / self.b;
         let two_pi = 2.0 * PI;
         let theta = spiral_angle.rem_euclid(two_pi);
         (r, theta)
@@ -321,12 +320,12 @@ impl DvdSectorFrame {
         let step = arc_mm * self.inv_speed;
         let advance = step * (1.0 - self.curvature_correction * step);
         let frac = self.frac0 + self.frac_per_rad * advance;
-        (frac, self.theta0 + advance + self.shear_rad * frac)
+        (frac, self.theta0 - advance - self.shear_rad * frac)
     }
 }
 
 /// DVD-R per-spindle spiral shear trim in radians. The macOS `HybridISOWriter` DVD-R branch
-/// twists every sample by `shearRad * frac` with `frac = (rDesign - rMin) / rSpan`.
+/// twists every sample by `-shearRad * frac` with `frac = (rDesign - rMin) / rSpan`.
 /// A missing or non-finite trim is 0. The trim is clamped to ±60°, the same range as
 /// `SpiralCalibrationStore` and `BluRaySpiralGeometry::solved_calibration`
 /// (the UI caps it at ±45°).
@@ -816,7 +815,7 @@ fn build_bd_optical_plan(spec: &HologramStreamSpec) -> Result<PreparedOpticalPla
         .unwrap_or(BluRayMediaPreset::Standard);
     let shear_trim_deg = spec.spiral_shear_trim_deg.unwrap_or(0.0);
     let mut spiral = BluRaySpiralGeometry::from_preset(preset, shear_trim_deg);
-    let fitted = spec.fitted_bd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, -1.0)).transpose()?;
+    let fitted = spec.fitted_bd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, 1.0)).transpose()?;
     if let Some(fit) = spec.fitted_bd_stock {
         spiral = BluRaySpiralGeometry::from_radii(fit.inner, fit.outer, spiral.track_length_mm, spiral.channel_bit_length_mm, 0.0);
         // The measured track sets every angle, so never snap the last cluster to the nominal edge.
@@ -1157,7 +1156,7 @@ impl HologramIsoReader {
         if spec.fitted_bd_stock.is_some() && (is_dvdr || spec.format.eq_ignore_ascii_case("cdr700")) {
             return Err("This profile is for a Blu-ray.".into());
         }
-        let dvd_fitted = spec.dvd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, 1.0)).transpose()?;
+        let dvd_fitted = spec.dvd_stock.map(|fit| crate::spiral::FittedSpiral::new(fit, -1.0)).transpose()?;
         let (dvd_radius, dvd_pitch) = match spec.dvd_calibration {
             Some(c) if (23.9..=24.1).contains(&c.inner_radius_mm)
                 && (0.73..=0.75).contains(&c.track_pitch_um) =>
@@ -1476,7 +1475,7 @@ impl HologramIsoReader {
                     let middle = (chunk * DVD_CHUNK_BYTES + DVD_CHUNK_BYTES / 2) as f64 / BYTES_PER_SECTOR as f64;
                     let (radius, theta) = fitted.locate(lba as f64 + middle);
                     let frac = (radius - lo) / span;
-                    (frac, theta + self.dvd_shear_rad * frac)
+                    (frac, theta - self.dvd_shear_rad * frac)
                 }
                 None => nominal.sample_at((chunk as f64 + 0.5) * chunk_arc),
             };
@@ -1764,7 +1763,7 @@ mod tests {
                 pitch: std::array::from_fn(|i| p["pitch"][i].as_f64().unwrap()),
                 correction_deg_per_mm: p["twistDeg"].as_f64().unwrap() / (outer - inner),
             };
-            let spiral = crate::spiral::FittedSpiral::new(fit, if p["format"] == "dvdr" { 1.0 } else { -1.0 }).unwrap();
+            let spiral = crate::spiral::FittedSpiral::new(fit, if p["format"] == "dvdr" { -1.0 } else { 1.0 }).unwrap();
             for at in case["positions"].as_array().unwrap() {
                 let (r, theta) = spiral.locate(at["sector"].as_f64().unwrap());
                 assert!((r - at["radiusMm"].as_f64().unwrap()).abs() < 1e-9, "{at}");
@@ -2165,7 +2164,7 @@ mod tests {
     }
 
     #[test]
-    fn dvd_spiral_angle_increases_with_radius_like_macos_writer() {
+    fn dvd_spiral_runs_clockwise_like_macos_writer() {
         let geom =
             DvdSpiralGeometry::new(DVD_INNER_RADIUS_MM, DVD_TRACK_PITCH_MM, DVD_SECTOR_LENGTH_MM);
         let (r_start, theta_start) = geom.locate_sector(0);
@@ -2175,20 +2174,20 @@ mod tests {
         // About 29 sectors per turn at r = 24 mm, so LBA 1..=20 stay on the first revolution.
         let (mut prev_r, mut prev_theta) = (r_start, theta_start);
         for lba in 1..=20u64 {
-            let (r, theta) = geom.locate_sector(lba);
+            let (r, angle) = geom.locate_sector(lba);
+            let theta = 2.0 * PI - angle;
             let winding = (r - DVD_INNER_RADIUS_MM) / geom.b;
             assert!(r > prev_r, "LBA {lba}: radius must grow outward");
             assert!(
                 winding > 0.0 && winding < 2.0 * PI,
                 "LBA {lba}: expected the first turn, winding {winding}"
             );
-            // macOS HybridISOWriter DVD-R branch: rawTheta = +(rPhys - r0) / b.
+            // macOS HybridISOWriter DVD-R branch: rawTheta = -(rPhys - r0) / b.
             assert!(
                 (theta - winding).abs() < 1e-12,
-                "LBA {lba}: theta {theta} must equal +(r - r0) / b = {winding}"
+                "LBA {lba}: theta {theta} must equal (r - r0) / b = {winding}"
             );
-            assert!(theta > prev_theta, "LBA {lba}: DVD-R angle must increase with radius");
-            // The angle advances by +arc / r along the track (the old sign gave 2π - arc / r).
+            assert!(theta > prev_theta, "LBA {lba}: clockwise DVD-R angle must increase with radius");
             let arc_mm = (lba as f64) * DVD_SECTOR_LENGTH_MM;
             assert!(
                 (theta - arc_mm / DVD_INNER_RADIUS_MM).abs() < 1e-3,
@@ -2209,7 +2208,7 @@ mod tests {
     }
 
     #[test]
-    fn dvd_midpoints_follow_positive_winding_and_radial_shear() {
+    fn dvd_midpoints_follow_clockwise_winding_and_radial_shear() {
         for trim_deg in [0.0_f64, 30.0, -17.5] {
             let (reader, iso) = encode_dvd(dvd_parity_spec(Some(trim_deg)));
             for lba in 32..96 {
@@ -2219,7 +2218,7 @@ mod tests {
                     let arc = (lba as f64 + (ch as f64 + 0.5) / 16.0) * DVD_SECTOR_LENGTH_MM;
                     let (r, _) = reader.dvd_geometry.locate_arc(arc);
                     let frac = (r - 23.0) / 2.0;
-                    let theta = (r - 24.0) / reader.dvd_geometry.b + trim_deg.to_radians() * frac;
+                    let theta = -(r - 24.0) / reader.dvd_geometry.b - trim_deg.to_radians() * frac;
                     let bin = (theta.rem_euclid(2.0 * PI) / (2.0 * PI) * 16.0) as usize;
                     if matches!(bin, 1 | 2 | 3 | 6 | 10) { 0xAA } else { 0 }
                 });
@@ -2315,7 +2314,8 @@ mod tests {
                 assert_eq!(frac, trimmed_frac, "LBA {lba}: the trim must not move rows");
                 assert!(frac > 0.49 && frac < 0.51, "LBA {lba}: frac {frac}");
                 let twist = trimmed_theta - theta;
-                let expected = trim_deg.to_radians() * frac;
+                // The trim turns with the picture, so a trim set on an older, mirrored DVD still fits.
+                let expected = -trim_deg.to_radians() * frac;
                 assert!(
                     (twist - expected).abs() < 1e-9,
                     "LBA {lba}, arc {arc_mm} mm: twist {twist} rad, expected {expected} rad"

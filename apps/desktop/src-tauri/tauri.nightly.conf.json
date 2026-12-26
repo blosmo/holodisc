@@ -1,5 +1,5 @@
 {
-  "version": "2.3.5-nightly",
+  "version": "2.3.6-nightly",
   "productName": "HoloDisc Nightly",
   "identifier": "org.holodisc.studio.nightly",
   "build": {

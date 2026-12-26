@@ -30,6 +30,17 @@ test("a burn keeps its picture and pack until it leaves the history", () => {
   expect(store.size).toBe(0);
 });
 
+test("a DVD copy from before 2.3.5 is turned around, because that disc printed mirrored", () => {
+  const half = { ...field, field: Float32Array.from(field.field, (_, i) => i % 960 < 240 ? 1 : 0) };
+  keepPrint("new", { ...image(pack), field: half } as Parameters<typeof keepPrint>[1]);
+  const [saved] = JSON.parse(store.get("holodisc.prints.v1")!);
+  delete saved.clockwise;
+  store.set("holodisc.prints.v1", JSON.stringify([...JSON.parse(store.get("holodisc.prints.v1")!), { ...saved, id: "old" }]));
+  const row = (id: string) => Array.from(readPrint(id)!.reference.subarray(360 * 50, 360 * 51));
+  expect([row("new")[10], row("new")[350]]).toEqual([255, 0]);
+  expect(row("old")).toEqual(row("new").toReversed());
+});
+
 test("full storage never disturbs a finished burn", () => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("QuotaExceededError"); } });
   expect(() => keepPrint("a", image(pack))).not.toThrow();

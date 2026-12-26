@@ -1,5 +1,5 @@
 import { checkProfile, type DiscProfile, type ProfileFormat } from "@holodisc/optical/discProfiles";
-import { printReference, type Finding, type Outline, type PrintCheck } from "@holodisc/optical/printCheck";
+import { PRINT_STEPS, printReference, type Finding, type Outline, type PrintCheck } from "@holodisc/optical/printCheck";
 import { askAgentModel, type AgentModelProvider } from "./agentModels";
 import type { StudioImage } from "./studioBurn";
 
@@ -11,7 +11,8 @@ const storageKey = import.meta.env.MODE === "nightly" ? "holodisc.nightly.prints
 const KEPT = 10;
 
 export interface Print { id: string; pack: DiscProfile; reference: Uint8Array }
-interface Stored { id: string; pack: DiscProfile; picture: string }
+/** `clockwise` is missing on copies from before 2.3.5, when DVDs printed mirrored. */
+interface Stored { id: string; pack: DiscProfile; picture: string; clockwise?: boolean }
 
 function read(): Stored[] {
   try {
@@ -28,7 +29,7 @@ export function keepPrint(id: string, image: Pick<StudioImage, "doc" | "field">)
     const bytes = printReference(image.field);
     if (!bytes.some((v) => v > 12)) return;
     const picture = btoa(Array.from(bytes, (v) => String.fromCharCode(v)).join(""));
-    localStorage.setItem(storageKey, JSON.stringify([{ id, pack, picture }, ...read().filter((p) => p.id !== id)].slice(0, KEPT)));
+    localStorage.setItem(storageKey, JSON.stringify([{ id, pack, picture, clockwise: true }, ...read().filter((p) => p.id !== id)].slice(0, KEPT)));
   } catch { /* Storage is full or blocked. */ }
 }
 
@@ -37,6 +38,7 @@ export function readPrint(id: string | undefined): Print | null {
   if (!found) return null;
   try {
     const reference = Uint8Array.from(atob(found.picture), (c) => c.charCodeAt(0));
+    if (found.pack.format === "dvdr" && !found.clockwise) for (let i = 0; i < reference.length; i += PRINT_STEPS) reference.subarray(i, i + PRINT_STEPS).reverse();
     return reference.length === 36000 ? { id: found.id, pack: checkProfile(found.pack), reference } : null;
   } catch { return null; }
 }
@@ -107,19 +109,22 @@ export async function askAboutPhoto(provider: AgentModelProvider, apiKey: string
   return readAnswer(text, w, h);
 }
 
+const within = (a: unknown, lo: number, hi: number) => typeof a === "number" && a >= lo && a <= hi;
+
 export function readAnswer(text: string, w: number, h: number): { outline: Outline | null; advice: string | null } {
   let v: { seen?: unknown; x?: unknown; y?: unknown; radius?: unknown };
   try { v = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)); } catch { throw new Error("The agent's answer made no sense. Fit the circles yourself."); }
-  const seen = v.seen as Seen, n = (a: unknown, lo: number, hi: number) => typeof a === "number" && a >= lo && a <= hi;
+  const seen = v.seen as Seen;
   if (seen !== "picture" && !Object.hasOwn(advice, String(seen))) throw new Error("The agent's answer made no sense. Fit the circles yourself.");
-  const side = Math.min(w, h), ok = n(v.x, 0, w) && n(v.y, 0, h) && n(v.radius, side * 0.15, side * 1.2);
+  const side = Math.min(w, h), ok = within(v.x, 0, w) && within(v.y, 0, h) && within(v.radius, side * 0.15, side * 1.2);
   return { outline: ok ? { x: v.x as number, y: v.y as number, radius: v.radius as number } : null, advice: seen === "picture" ? null : advice[seen] };
 }
+
+const track = (p: DiscProfile) => JSON.stringify([p.sectors, p.innerMm, p.outerMm, p.pitch, p.twistDeg, p.readAhead ?? 0]);
 
 /** The pack to save. It keeps its name unless the person changed it after the burn. */
 export function fixedPack(print: Print, check: PrintCheck, stored: DiscProfile | undefined, newId: () => string): { pack: DiscProfile; isNew: boolean } | null {
   if (!check.cause || check.cause.finding.kind === "straight") return null;
-  const track = (p: DiscProfile) => JSON.stringify([p.sectors, p.innerMm, p.outerMm, p.pitch, p.twistDeg, p.readAhead ?? 0]);
   const same = !!stored && track(stored) === track(print.pack), { profile } = check.cause;
   const name = (stored ?? print.pack).name;
   return { isNew: !same, pack: checkProfile({ ...profile, id: same ? stored.id : newId(), name: same ? name : `${name.slice(0, 72)} (fixed)` }) };

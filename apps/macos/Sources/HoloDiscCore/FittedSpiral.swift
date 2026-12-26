@@ -80,10 +80,12 @@ public final class FittedSpiral: Sendable {
         hint = i
         let u = (d - distance[i]) / (distance[i + 1] - distance[i])
         let radius = fit.inner + (fit.outer - fit.inner) * ((Double(i) + u) / Double(steps))
-        let sign: Double = fit.format == .dvdr47 ? 1 : -1
+        // Every recorder writes clockwise, seen from the shiny side. DVD packs were set on mirrored
+        // prints, so their twist turns with the picture.
+        let twist = fit.format == .dvdr47 ? -fit.correctionDegPerMm : fit.correctionDegPerMm
         let turned = (turns[i] + u * (turns[i + 1] - turns[i])) / scale
-        return (radius, sign * 2 * Double.pi * turned
-            + (fit.correctionDegPerMm * (radius - fit.inner) * Double.pi) / 180)
+        return (radius, -2 * Double.pi * turned
+            + (twist * (radius - fit.inner) * Double.pi) / 180)
     }
 
     public func locate(sector: Double) -> (radius: Double, theta: Double) {

@@ -167,7 +167,7 @@ impl CdSpiral {
         } else {
             0.0
         };
-        let fitted = calibration.stock.map(|fit| FittedSpiral::new(fit, -1.0)).transpose()?.map(Arc::new);
+        let fitted = calibration.stock.map(|fit| FittedSpiral::new(fit, 1.0)).transpose()?.map(Arc::new);
         Ok(Self {
             inner_radius_mm: fitted.as_ref().map_or(INNER_RADIUS_MM, |f| f.inner_mm()),
             covered_radius_mm: fitted.as_ref().map_or_else(

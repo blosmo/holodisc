@@ -236,7 +236,7 @@ var HoloDiscTiming = (() => {
       distance[i2 + 1] = distance[i2] + 2 * Math.PI * (inner + span * x) * dt;
     }
     const scale = distance[steps] / (sectorLengthMm * sectors);
-    const sign = fit.format === "dvdr" ? 1 : -1;
+    const twist = fit.format === "dvdr" ? -correction : correction;
     let i = 0;
     function locateSector(sector) {
       if (!(sector >= 0 && sector <= sectors))
@@ -256,7 +256,7 @@ var HoloDiscTiming = (() => {
       const radiusMm = inner + span * ((i + u) / steps);
       return {
         radiusMm,
-        thetaRad: sign * 2 * Math.PI * ((turns[i] + u * (turns[i + 1] - turns[i])) / scale) + correction * (radiusMm - inner) * Math.PI / 180
+        thetaRad: -2 * Math.PI * ((turns[i] + u * (turns[i + 1] - turns[i])) / scale) + twist * (radiusMm - inner) * Math.PI / 180
       };
     }
     return {

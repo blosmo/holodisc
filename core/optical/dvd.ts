@@ -147,7 +147,7 @@ export function fillDvdArtworkSector(
     const frac = point ? (point.radiusMm - lo) / span : (r - lo + b * advance) / span;
     let brightness = 0;
     if (frac >= 0 && frac <= 1) {
-      const theta = ((point?.thetaRad ?? thetaRad + advance) + shearRad * frac) % twoPi;
+      const theta = ((point?.thetaRad ?? thetaRad - advance) - shearRad * frac) % twoPi;
       const row = Math.min(field.radialBins - 1, Math.floor(frac * field.radialBins));
       const col = Math.min(field.angularBins - 1,
         Math.floor((theta < 0 ? theta + twoPi : theta) / twoPi * field.angularBins));
@@ -233,7 +233,8 @@ export class DvdTrackGeometry {
     const radiusMm = this.arcLengthToRadius(arcMm);
     const spiralAngleRad = (radiusMm - this.r0) / this.b;
     const twoPi = 2 * Math.PI;
-    const thetaRad = ((spiralAngleRad % twoPi) + twoPi) % twoPi;
+    // The track runs clockwise, seen from the shiny side.
+    const thetaRad = (twoPi - (spiralAngleRad % twoPi)) % twoPi;
     return {
       psn: DVD_FIRST_LAYER0_PSN + sectorOffset,
       sectorOffset,

@@ -236,7 +236,7 @@ var HoloDiscPrint = (() => {
       distance[i2 + 1] = distance[i2] + 2 * Math.PI * (inner + span * x) * dt;
     }
     const scale = distance[steps] / (sectorLengthMm * sectors);
-    const sign = fit.format === "dvdr" ? 1 : -1;
+    const twist = fit.format === "dvdr" ? -correction : correction;
     let i = 0;
     function locateSector(sector) {
       if (!(sector >= 0 && sector <= sectors))
@@ -256,7 +256,7 @@ var HoloDiscPrint = (() => {
       const radiusMm = inner + span * ((i + u) / steps);
       return {
         radiusMm,
-        thetaRad: sign * 2 * Math.PI * ((turns[i] + u * (turns[i + 1] - turns[i])) / scale) + correction * (radiusMm - inner) * Math.PI / 180
+        thetaRad: -2 * Math.PI * ((turns[i] + u * (turns[i + 1] - turns[i])) / scale) + twist * (radiusMm - inner) * Math.PI / 180
       };
     }
     return {
@@ -383,7 +383,7 @@ var HoloDiscPrint = (() => {
   };
   var MOST_TURN = 540;
   var SAME_TURN = 14;
-  var photoSide = (p) => Math.sign(fittedSpiral({ ...profileStock(p), correctionDegPerMm: 0 }, 64).locateSector(p.sectors / 2).thetaRad);
+  var PHOTO_SIDE = -1;
   function printCauses(burned) {
     const from = profileStock(burned), list = [];
     const add = (finding, profile) => {
@@ -425,16 +425,18 @@ var HoloDiscPrint = (() => {
   function view(gray, w, h, o, perMm) {
     const side = Math.ceil(136 * perMm), step = o.radius / 60 / perMm, x0 = o.x - side / 2 * step, y0 = o.y - side / 2 * step;
     const out = new Float32Array(side * side).fill(-1), sub = Math.max(1, Math.min(6, Math.ceil(step)));
-    let sum = 0, seen = 0;
-    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+    const cell = (x, y) => {
       let s = 0;
       for (let j = 0; j < sub; j++) for (let i = 0; i < sub; i++) {
         const px = Math.floor(x0 + (x + (i + 0.5) / sub) * step), py = Math.floor(y0 + (y + (j + 0.5) / sub) * step);
-        if (px < 0 || py < 0 || px >= w || py >= h) {
-          s = -1;
-          i = j = sub;
-        } else s += gray[py * w + px];
+        if (px < 0 || py < 0 || px >= w || py >= h) return -1;
+        s += gray[py * w + px];
       }
+      return s;
+    };
+    let sum = 0, seen = 0;
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const s = cell(x, y);
       if (s >= 0) {
         out[y * side + x] = s / sub ** 2;
         sum += out[y * side + x];
@@ -510,13 +512,13 @@ var HoloDiscPrint = (() => {
   }
   function soften(a) {
     const out = new Float32Array(N);
-    for (let r = 0; r < PRINT_RINGS; r++) for (let t = 0; t < PRINT_STEPS; t++) {
-      let s = 0, n = 0;
-      for (let d = -1; d <= 1; d++) if (r + d >= 0 && r + d < PRINT_RINGS) for (let e = -1; e <= 1; e++) {
-        s += a[(r + d) * PRINT_STEPS + (t + e + PRINT_STEPS) % PRINT_STEPS];
-        n++;
+    for (let r = 0; r < PRINT_RINGS; r++) {
+      const from = Math.max(0, r - 1), to = Math.min(PRINT_RINGS - 1, r + 1);
+      for (let t = 0; t < PRINT_STEPS; t++) {
+        let s = 0;
+        for (let q = from; q <= to; q++) for (let e = -1; e <= 1; e++) s += a[q * PRINT_STEPS + (t + e + PRINT_STEPS) % PRINT_STEPS];
+        out[r * PRINT_STEPS + t] = s / (3 * (to - from + 1));
       }
-      out[r * PRINT_STEPS + t] = s / n;
     }
     return out;
   }
@@ -524,23 +526,28 @@ var HoloDiscPrint = (() => {
   var CLOSE_LOOKS = 4;
   var STEPS = [0.8, 0.8, 0.02, 0.012, 0.012, 4e-4, 4e-4, 0.02];
   var LIMITS = [4, 4, 0.08, 0.12, 0.12, 3e-3, 3e-3, 0.08];
+  var MOVES = STEPS.flatMap((step, i) => [{ i, by: -step }, { i, by: step }]);
   function refine(v, ref, turn, from, skip, rounds, first) {
     const buffer = new Float32Array(N);
     let best = from, size = first;
     unwrap(v, best.pose, skip, buffer);
     best = { ...best, score: agree(buffer, ref, turn, best.side, best.start, skip) };
+    const nudge = (now, pose) => {
+      let better = now;
+      for (const dt of [0, -1, 1, -2, 2]) {
+        const score = agree(buffer, ref, turn, now.side, now.start + dt, skip);
+        if (score > better.score) better = { ...now, score, pose, start: now.start + dt };
+      }
+      return better;
+    };
     for (let round = 0; round < rounds; round++) {
       let moved = false;
-      for (let i = 0; i < STEPS.length; i++) for (const d of [-1, 1]) for (let go = 0; go < 4; go++) {
+      for (const { i, by } of MOVES) for (let go = 0; go < 4; go++) {
         const pose = best.pose.slice();
-        pose[i] += d * size * STEPS[i];
+        pose[i] += size * by;
         if (Math.abs(pose[i] - START[i]) > LIMITS[i]) break;
         unwrap(v, pose, skip, buffer);
-        let better = best;
-        for (const dt of [0, -1, 1, -2, 2]) {
-          const score = agree(buffer, ref, turn, best.side, best.start + dt, skip);
-          if (score > better.score) better = { ...best, score, pose, start: best.start + dt };
-        }
+        const better = nudge(best, pose);
         if (better === best) break;
         best = better;
         moved = true;
@@ -567,16 +574,16 @@ var HoloDiscPrint = (() => {
               if (top[near].score >= score) continue;
               top.splice(near, 1);
             }
-            top.push({ score, pose, side, start });
-            top.sort((a, b) => b.score - a.score);
+            const at = top.findIndex((t) => t.score < score);
+            top.splice(at < 0 ? top.length : at, 0, { score, pose, side, start });
             top.length = Math.min(top.length, STARTS);
           }
         }
       });
     }
-    const quick = tops.map((top, i) => top.map((t) => refine(coarse, rough, turns[i], t, 3, 6, 1)).sort((a, b) => b.score - a.score).slice(0, 2).map((t) => refine(coarse, rough, turns[i], t, 2, 6, 0.5)).sort((a, b) => b.score - a.score));
+    const quick = tops.map((top, i) => top.map((t) => refine(coarse, rough, turns[i], t, 3, 6, 1)).toSorted((a, b) => b.score - a.score).slice(0, 2).map((t) => refine(coarse, rough, turns[i], t, 2, 6, 0.5)).toSorted((a, b) => b.score - a.score));
     const cut = quick.map((q) => q[0].score).toSorted((a, b) => b - a)[Math.min(CLOSE_LOOKS, quick.length) - 1];
-    const fits = quick.map((q, i) => q[0].score < cut ? { ...q[0], score: 0 } : q.map((t) => refine(fine, sharp, turns[i], t, 1, 12, 0.5)).sort((a, b) => b.score - a.score)[0]);
+    const fits = quick.map((q, i) => q[0].score < cut ? { ...q[0], score: 0 } : q.map((t) => refine(fine, sharp, turns[i], t, 1, 12, 0.5)).toSorted((a, b) => b.score - a.score)[0]);
     return { fits, again: (turn, from) => refine(fine, sharp, turn, from, 1, 4, 0.25) };
   }
   var LEAST_SCORE = 0.3;
@@ -585,14 +592,14 @@ var HoloDiscPrint = (() => {
   var RIVAL_TURN = 22;
   function checkPrint(gray, w, h, reference2, burned, outline) {
     if (gray.length !== w * h || reference2.length !== N || !(outline.radius >= 200)) throw new Error("Use a larger photo of the whole disc.");
-    const causes = printCauses(burned), { fits, again } = fitCauses(gray, w, h, reference2, outline, causes.map((c) => c.turn), photoSide(burned));
-    const order = fits.map((_, i) => i).sort((a, b) => fits[b].score - fits[a].score);
+    const causes = printCauses(burned), { fits, again } = fitCauses(gray, w, h, reference2, outline, causes.map((c) => c.turn), PHOTO_SIDE);
+    const order = fits.map((_, i) => i).toSorted((a, b) => fits[b].score - fits[a].score);
     let best = fits[order[0]], { finding, profile, turn } = causes[order[0]];
     if (finding.kind === "straight" || finding.kind === "twist") {
       const centre = profile.twistDeg;
       let twistDeg = centre;
-      for (const step of [6, 3, 1]) for (const d of [-1, 1]) for (let go = 0; go < 3; go++) {
-        const trial = twistDeg + d * step;
+      for (const move of [-6, 6, -3, 3, -1, 1]) for (let go = 0; go < 3; go++) {
+        const trial = twistDeg + move;
         if (Math.abs(trial) > 45 || Math.abs(trial - centre) > 12) break;
         const bent = trackTurn(profileStock(burned), profileStock({ ...burned, twistDeg: trial })), fit = again(bent, best);
         if (fit.score <= best.score) break;

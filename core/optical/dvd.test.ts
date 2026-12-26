@@ -51,7 +51,7 @@ describe("ECMA-267 DVD-R / DVD+R channel & spiral geometry", () => {
     }
   });
 
-  it("follows the positive DVD spiral with shear from the hub to the rim", () => {
+  it("follows the clockwise DVD spiral with shear from the hub to the rim", () => {
     const data = Float32Array.from({ length: 960 }, (_, i) => i % 23 < 9 ? 1 : 0);
     const field = { angularBins: data.length, radialBins: 1, field: data };
     const target = new Uint8Array(DVD_BYTES_PER_SECTOR);
@@ -62,8 +62,8 @@ describe("ECMA-267 DVD-R / DVD+R channel & spiral geometry", () => {
         for (let i = 0; i < 16; i++) {
           const arc = (lba + (i + 0.5) / 16) * DVD_GEOMETRY.sectorLengthMm;
           const r = DVD_GEOMETRY.arcLengthToRadius(arc);
-          const theta = (r - 24) / DVD_GEOMETRY.b + shear * ((r - 24) / (outer - 24));
-          const col = Math.floor(((theta / (2 * Math.PI)) % 1) * data.length);
+          const turns = ((r - 24) / DVD_GEOMETRY.b + shear * ((r - 24) / (outer - 24))) / (2 * Math.PI);
+          const col = Math.floor((1 - turns % 1) * data.length);
           expect(target[i * DVD_CHUNK_BYTES]).toBe(data[col] ? 0xaa : 0);
         }
       }

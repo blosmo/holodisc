@@ -53,6 +53,41 @@ struct DVDChannelAndBurnerTests {
         #expect(c1.bytes.contains { $0 != 0 })
     }
 
+    /// The recorder writes clockwise, seen from the shiny side. Turned the other way, text reads backwards.
+    @Test(arguments: [0.0, 20.0])
+    func plainDVDFollowsTheClockwiseTrack(trimDeg: Double) throws {
+        var project = DiscProject.starter()
+        project.mediaPreset = .dvdR47
+        project.discSpan = .lab
+        project.spiralShearTrimDeg = trimDeg
+        // Brighter all the way round, so no turn or mirror image gives the same picture.
+        var field = HologramField.blank(radialBins: 2, angularBins: 90)
+        (field.rMinMm, field.rMaxMm) = (24, 58)
+        field.brightness = (0..<180).map { Float($0 % 90) / 90 * ($0 < 90 ? 1 : 0.8) }
+        let writer = try HybridISOWriter(project: project, field: field)
+        #expect(!writer.plan.usesDirectPhysicalRadius && writer.discProfile == nil)
+
+        let track = DVD.geometry, total = writer.plan.totalClusters
+        let end = track.radiusAfterClusters(total), stream = writer.makeClusterStream()
+        for cluster in 0..<total {
+            let bytes = try #require(try stream.next()).bytes
+            guard [2, total / 2, total - 1].contains(cluster) else { continue }
+            for s in [0, 13, 31] {
+                let lba = cluster * DVD.sectorsPerClusterPair + s, key = dvdSectorKeystream(psn: DVD.firstLayer0PSN + lba)
+                let plain = (0..<DVD.bytesPerSector).map { bytes[s * DVD.bytesPerSector + $0] ^ key[$0] }
+                let expected = (0..<16).flatMap { chunk -> [UInt8] in
+                    let arc = (Double(lba) + (Double(chunk) + 0.5) / 16) * track.clusterPairLengthMm / 32
+                    let r = track.arcLengthToRadius(arc), fraction = (r - track.r0) / (end - track.r0)
+                    let angle = -(r - track.r0) / track.b - trimDeg * .pi / 180 * fraction
+                    let light = Double(field.sample(radiusMm: 24 + 34 * fraction, thetaRad: angle).brightness)
+                    let step = light < 0.05 ? 0 : max(1, Int((light * 5).rounded()))
+                    return [UInt8](repeating: DVD.carrierLadder[step], count: 128)
+                }
+                #expect(plain == expected, "sector \(lba)")
+            }
+        }
+    }
+
     @Test("OpticalBurner probes and burns blank DVD-R Sequential (0x0011) and DVD+R (0x001B)")
     func burnerSupportsDVDRAndDVDPlusR() throws {
         for profile: UInt16 in [0x0011, 0x001B] {

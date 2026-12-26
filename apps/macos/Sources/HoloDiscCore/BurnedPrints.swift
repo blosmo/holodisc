@@ -13,6 +13,8 @@ public struct BurnedPrint: Codable, Sendable, Equatable, Identifiable {
     public let pack: DiscProfile
     /// One byte per cell.
     public let picture: Data
+    /// Missing on copies from before 2.3.5, when DVDs printed mirrored.
+    private let clockwise: Bool?
 
     /// Nil when there is nothing to compare: no pack, or an empty picture.
     public init?(id: UUID, writer: HybridISOWriter) {
@@ -26,6 +28,19 @@ public struct BurnedPrint: Codable, Sendable, Equatable, Identifiable {
         self.id = id
         self.pack = pack
         self.picture = picture
+        clockwise = true
+    }
+
+    public init(from decoder: Decoder) throws {
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        id = try saved.decode(UUID.self, forKey: .id)
+        pack = try saved.decode(DiscProfile.self, forKey: .pack)
+        let kept = [UInt8](try saved.decode(Data.self, forKey: .picture))
+        let mirrored = try pack.format == .dvd && saved.decodeIfPresent(Bool.self, forKey: .clockwise) != true
+        picture = !mirrored ? Data(kept) : Data(stride(from: 0, to: kept.count, by: Self.steps).flatMap {
+            kept[$0..<min($0 + Self.steps, kept.count)].reversed()
+        })
+        clockwise = true
     }
 
     /// The same averages as `printReference` in `printCheck.ts`. A short burn squeezes the design
