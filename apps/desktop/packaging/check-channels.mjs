@@ -3,12 +3,22 @@ import { strict as assert } from "node:assert";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
+// Both bundles contain the full Japanese dictionary. Exclude only exact
+// key/value pairs so a separate UI use of the same words still fails.
+const japanese = JSON.parse(readFileSync("src/i18n/ja.json", "utf8"));
+const labels = ["Experimental DVD contrast", "Nightly — Experimental build", "Center a 532 nm point light 530 mm above the disc."];
+
 for (const [dir, nightly] of [["dist", false], ["src-tauri/target/nightly-web", true]]) {
   const assets = join(dir, "assets");
   const scripts = readdirSync(assets).filter(name => name.endsWith(".js"));
   assert.ok(scripts.length, dir);
   const code = scripts.map(name => readFileSync(join(assets, name), "utf8")).join("\n");
-  for (const marker of ["Experimental DVD contrast", "Nightly — Experimental build", "org.holodisc.nightly.visible", "HD_REF_LINES", "HD_FP_RADIAL", "Center a 532 nm point light"]) {
+  for (const label of labels) {
+    assert.ok(japanese[label], label);
+    const entry = JSON.stringify(label) + ":" + JSON.stringify(japanese[label]);
+    assert.equal(code.replaceAll(entry, "").includes(label), nightly, dir + " / " + label);
+  }
+  for (const marker of ["org.holodisc.nightly.visible", "HD_REF_LINES", "HD_FP_RADIAL"]) {
     assert.equal(code.includes(marker), nightly, `${dir} / ${marker}`);
   }
   for (const marker of ["Full parallax preview", "Drive calibration", "HD_FP_EXPERIMENT", "HD_FP_CAL"]) {
