@@ -208,6 +208,7 @@ import {
   renderTileWallAssemblyMapDataUrl,
   tileLabel,
 } from "./lib/tileWall";
+import { serializeFieldPreview } from "./lib/isoPreview";
 import {
   burnHologramStream,
   burnIsoFile,
@@ -227,16 +228,19 @@ import {
   isTauriRuntime,
   listDrives,
   listSavedProjects,
+  loadIsoPreview,
   loadProject,
   openExternalUrl,
   chooseDriveTest,
   pickMixtapePaths,
+  pickOpenIsoPath,
   pickOpenProjectPath,
   pickSaveIsoPath,
   pickSaveProjectPath,
   probeDrive,
   renameSavedProject,
   revealInFileManager,
+  saveIsoPreview,
   saveProject,
   saveProjectToLibrary,
   setNativeWindowTheme,
@@ -660,6 +664,7 @@ export function App() {
     setCompletedPhotoTrial(null);
     setBurnProgress(null);
     setCompletedTile(null);
+    setBurningIsoName(null);
   }, []);
   const [pendingTemplate, setPendingTemplate] = useState<MacosTemplateId | null>(null);
   const [templates, setTemplates] = useState<readonly MacosStarterTemplate[]>([]);
@@ -1872,6 +1877,7 @@ export function App() {
           mediaFiles.length === 0
             ? await exportHologramIso(savePath, await buildNativeStreamSpec(requested))
             : await streamIsoToPath(savePath, requested);
+        await saveIsoPreview(outPath, serializeFieldPreview(field)).catch(() => {});
         updateJob(jobId, { status: "done", progress: 100, detail: t("Saved {v1}", { v1: String(outPath) }) });
         setStatusNotice({ kind: "ok", text: t("Exported ISO image to {v1}", { v1: String(outPath) }) });
       } catch (innerErr) {
@@ -2188,6 +2194,108 @@ export function App() {
 
   const isBurning =
     burnProgress !== null && !["completed", "cancelled", "failed"].includes(burnProgress.stage);
+
+  const [selectedIsoPath, setSelectedIsoPath] = useState<string | null>(null);
+  const [burningIsoName, setBurningIsoName] = useState<string | null>(null);
+  const [isoPreviewJson, setIsoPreviewJson] = useState<string | null>(null);
+
+  const handlePickIsoForBurn = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    const picked = await pickOpenIsoPath();
+    if (picked) {
+      setSelectedIsoPath(picked);
+      const preview = await loadIsoPreview(picked).catch(() => null);
+      setIsoPreviewJson(preview);
+    }
+  }, []);
+
+  const handleBurnExistingIso = useCallback(
+    async (isoPath: string, burnSpeed: BurnSpeed, profile?: DriveProfile) => {
+      if (!isTauriRuntime() || ejecting || busyMessage || activeBurn.current) return;
+      if (burnProgress && !["completed", "cancelled", "failed"].includes(burnProgress.stage)) return;
+      if (!selectedDriveId || !selectedDrive || !isoPath) return;
+
+      const driveId = selectedDriveId;
+      const writer = selectedDrive;
+      const disc = probe ?? null;
+      const eject = printEject;
+      const fileName = isoPath.split(/[\\/]/).pop() || "disc.iso";
+
+      setStatusNotice(null);
+      setBurningIsoName(fileName);
+      setBurnProjectTitle(fileName);
+      setBurnProgress(null);
+
+      const controller = new AbortController();
+      activeBurn.current = controller;
+      let last = null as BurnProgress | null;
+      const onProgress = (progress: BurnProgress) => {
+        last = progress;
+        setBusyMessage(null);
+        setBurnProgress(progress);
+      };
+
+      try {
+        setBusyMessage(t("Preparing ISO burn…"));
+        const result = await burnIsoFile(
+          driveId,
+          isoPath,
+          burnSpeed,
+          eject,
+          onProgress,
+          false,
+          printDoc.format,
+          undefined,
+          profile?.key,
+          controller.signal,
+          disc,
+        );
+        setBurnProgress(recordBurn(result, writer, disc, hostPlatform?.os, burnSpeed, printDoc, false));
+        setStatusNotice({
+          kind: result.stage === "completed" ? "ok" : "info",
+          text: result.message,
+        });
+      } catch (err) {
+        const cancelled = controller.signal.aborted && err === controller.signal.reason;
+        const isVirtual = driveId.startsWith("virtual://");
+        const msg = !cancelled ? String(err) : isVirtual
+          ? t("Dry run cancelled. No disc was written.")
+          : t("Cancelled before writing. The disc is unchanged.");
+        const failed: BurnProgress = {
+          isVirtual,
+          clustersWritten: 0,
+          totalClusters: 0,
+          bytesWritten: 0,
+          totalBytes: 0,
+          radiusMm: 24,
+          speedMbS: 0,
+          elapsedSecs: 0,
+          usedWrite10Fallback: false,
+          ...(last ?? {}),
+          failedAt: last?.stage,
+          stage: cancelled ? "cancelled" : "failed",
+          message: msg,
+        };
+        setBurnProgress(recordBurn(failed, writer, disc, hostPlatform?.os, burnSpeed, printDoc, false));
+        setStatusNotice({ kind: cancelled ? "info" : "error", text: msg });
+      } finally {
+        activeBurn.current = null;
+        setBusyMessage(null);
+      }
+    },
+    [
+      ejecting,
+      busyMessage,
+      burnProgress,
+      selectedDriveId,
+      selectedDrive,
+      probe,
+      printEject,
+      printDoc,
+      hostPlatform?.os,
+      t,
+    ],
+  );
 
   const printQueue = usePrintQueue({
     drive: selectedDrive, image: printImage, originalDoc: doc, speed: printSpeed, probe, ejectAfter: printEject,
@@ -6975,6 +7083,18 @@ export function App() {
         onSpeedChange={setSheetSpeed}
         onEjectAfterChange={setSheetEject}
         onExportIso={image => void handleExportIso(image)}
+        selectedIsoPath={selectedIsoPath}
+        burningIsoName={burningIsoName}
+        isoPreviewJson={isoPreviewJson}
+        onPickIso={() => void handlePickIsoForBurn()}
+        onClearIso={() => {
+          setSelectedIsoPath(null);
+          setIsoPreviewJson(null);
+        }}
+        onBurnIso={(isoPath, burnSpeed, profile) => {
+          printQueue.setAuto(false);
+          void handleBurnExistingIso(isoPath, burnSpeed, profile);
+        }}
         onStartBurn={(burnSpeed, profile, image) => {
           printQueue.setAuto(false);
           void handleStartBurn(burnSpeed, profile, false, undefined, image);

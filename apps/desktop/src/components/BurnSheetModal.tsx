@@ -20,6 +20,7 @@ import { BurnProgressCard, LaserChamber, restingCamera, useElapsedSecs, type Cha
 import type { DiscFormat } from "@holodisc/optical/dvd";
 import type { IsoPlan, MediaPosition } from "@holodisc/optical/isoWriter";
 import type { ComposedStudioField } from "../lib/studioEngine";
+import { createBlankPreviewField, deserializeFieldPreview } from "../lib/isoPreview";
 import type { MediaPreset, RenderStyle, SpanOption, TileGridConfig } from "../lib/studioTypes";
 import {
   computeTileWallMetrics,
@@ -130,6 +131,12 @@ interface BurnSheetModalProps {
   onSpeedChange: (speed: BurnSpeed) => void;
   onEjectAfterChange: (v: boolean) => void;
   onExportIso: (image?: StudioImage | null) => void;
+  selectedIsoPath?: string | null;
+  burningIsoName?: string | null;
+  isoPreviewJson?: string | null;
+  onPickIso?: () => void;
+  onClearIso?: () => void;
+  onBurnIso?: (isoPath: string, speed: BurnSpeed, profile?: DriveProfile) => void;
   onStartBurn: (speed: BurnSpeed, profile?: DriveProfile, image?: StudioImage | null) => void;
   onCancelBurn: () => void;
   onClearBurnSession: () => void;
@@ -237,6 +244,12 @@ export function BurnSheetModal({
   onSpeedChange,
   onEjectAfterChange,
   onExportIso,
+  selectedIsoPath,
+  burningIsoName,
+  isoPreviewJson,
+  onPickIso,
+  onClearIso,
+  onBurnIso,
   onStartBurn,
   onCancelBurn,
   onClearBurnSession,
@@ -350,6 +363,14 @@ export function BurnSheetModal({
   }, [printImage, profile]);
   const isoPlan = effectiveImage === undefined ? basePlan : effectiveImage?.plan ?? null;
   const field = effectiveImage?.preview.field ?? baseField;
+  const activeChamberField = useMemo(() => {
+    if (!burningIsoName) return field;
+    if (isoPreviewJson) {
+      const parsed = deserializeFieldPreview(isoPreviewJson, field);
+      if (parsed) return parsed;
+    }
+    return createBlankPreviewField(field);
+  }, [burningIsoName, isoPreviewJson, field]);
   const mediaBandMm = effectiveImage ? effectiveImage.preview.mediaBandMm : baseBand;
   const mediaPreset = profile?.mediaPreset ?? projectPreset;
   const spiralShearTrimDeg = profile?.spiralShearTrimDeg ?? projectTrim;
@@ -445,7 +466,7 @@ export function BurnSheetModal({
             )}
             {!calibrationFlow && <div className="burn-mac-subtitle">
               <span>
-                {image ? image.label : <>{title || "HOLODISC"} · {format === "dvdr" ? t("DVD still") : format === "cdr700" ? t("CD reflective etching") : t("Blu-ray · {v1}", { v1: String(t(RENDER_STYLE_LABELS[renderStyle])) })} · {estSize}</>}
+                {image ? image.label : burningIsoName ? <>{burningIsoName} · {t("ISO image")}</> : <>{title || "HOLODISC"} · {format === "dvdr" ? t("DVD still") : format === "cdr700" ? t("CD reflective etching") : t("Blu-ray · {v1}", { v1: String(t(RENDER_STYLE_LABELS[renderStyle])) })} · {estSize}</>}
               </span>
               {sessionActive && !isVirtual && <button
                 type="button"
@@ -492,7 +513,7 @@ export function BurnSheetModal({
           <div className="burn-mac-active-body">
             {driveTest && !image?.parallax && !image?.reference && <CalibrationSteps current={1} />}
             <LaserChamber
-              field={field}
+              field={activeChamberField}
               format={format}
               progress={burnProgress}
               busy={busyMessage !== null}
@@ -504,7 +525,7 @@ export function BurnSheetModal({
               software={webglFallback}
               onSoftware={() => setWebglFallback(true)}
             >
-              {image && (image.parallax || image.reference
+              {!burningIsoName && image && (image.parallax || image.reference
                 ? <strong>{image.label} · {progressPct}%</strong>
                 : <FiveRingDiagram extraBars={image.verificationTrim != null} />)}
             </LaserChamber>
@@ -936,6 +957,36 @@ export function BurnSheetModal({
 
             {calibrating && calibration.panel}
             {!calibrating && <>
+            {selectedIsoPath && (
+              <div className="burn-advanced-box" style={{ marginTop: 8, padding: "8px 10px" }}>
+                <div className="burn-drive-row" style={{ gap: 8, alignItems: "center" }}>
+                  <span className="burn-caption" style={{ flexShrink: 0 }}>{t("Selected .iso")}:</span>
+                  <strong
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      fontSize: 12,
+                    }}
+                    title={selectedIsoPath}
+                  >
+                    {selectedIsoPath.split(/[\\/]/).pop()}
+                  </strong>
+                  {onPickIso && (
+                    <button type="button" className="btn btn-compact" onClick={onPickIso}>
+                      {t("Change")}
+                    </button>
+                  )}
+                  {onClearIso && (
+                    <button type="button" className="btn btn-compact" onClick={onClearIso}>
+                      {t("Clear selection")}
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             {coveredWidthMm < 3.0 && !isVirtual && (
               <div className="banner-row banner-warn">
                 <span>
@@ -1229,6 +1280,31 @@ export function BurnSheetModal({
               </button>
               {isoPlan && <span className="burn-estimate" role="status">{estDuration} · {effectiveSpeedLabel}</span>}
               <div className="burn-mac-footer-right">
+                {!asking && onBurnIso && (
+                  selectedIsoPath ? (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onBurnIso(selectedIsoPath, effectiveSpeed, profile)}
+                      disabled={!isTauri || !readiness.canStart || !!invalidWriter}
+                      title={t("Burn an existing .iso image directly using the selected drive and speed")}
+                    >
+                      <IconDisc size={13} /> {t("Burn .iso")}
+                    </button>
+                  ) : (
+                    onPickIso && (
+                      <button
+                        type="button"
+                        className="btn"
+                        onClick={onPickIso}
+                        disabled={!isTauri}
+                        title={t("Choose a saved .iso image to burn")}
+                      >
+                        <IconImport size={13} /> {t("Select .iso…")}
+                      </button>
+                    )
+                  )
+                )}
                 {!asking && <button
                   type="button"
                   className="btn"

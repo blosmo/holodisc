@@ -867,6 +867,29 @@ mod meshy_url_tests {
     }
 }
 
+#[tauri::command]
+fn save_iso_preview(iso_path: String, json: String) -> Result<(), String> {
+    if !iso_path.to_ascii_lowercase().ends_with(".iso") {
+        return Err("Preview sidecar can only be saved next to an .iso file.".to_string());
+    }
+    let sidecar = format!("{iso_path}.holopreview.json");
+    std::fs::write(&sidecar, json.as_bytes())
+        .map_err(|e| format!("Failed to save ISO preview sidecar: {e}"))
+}
+
+#[tauri::command]
+fn load_iso_preview(iso_path: String) -> Result<Option<String>, String> {
+    if !iso_path.to_ascii_lowercase().ends_with(".iso") {
+        return Ok(None);
+    }
+    let sidecar = format!("{iso_path}.holopreview.json");
+    match std::fs::read_to_string(&sidecar) {
+        Ok(content) => Ok(Some(content)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("Failed to read ISO preview sidecar: {e}")),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -913,6 +936,8 @@ pub fn run() {
             burn_iso_file,
             burn_hologram_stream,
             export_hologram_iso,
+            save_iso_preview,
+            load_iso_preview,
             create_iso_stream,
             write_iso_chunk,
             write_iso_chunk_raw,

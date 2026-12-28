@@ -523,6 +523,27 @@ export async function pickSaveIsoPath(defaultName: string): Promise<string | nul
   });
 }
 
+export async function pickOpenIsoPath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const { open } = await import("@tauri-apps/plugin-dialog");
+  const result = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: dialogText("ISO Disc Image"), extensions: ["iso"] }],
+  });
+  return typeof result === "string" ? result : null;
+}
+
+export async function saveIsoPreview(isoPath: string, json: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await tauriInvoke<void>("save_iso_preview", { isoPath, json });
+}
+
+export async function loadIsoPreview(isoPath: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return tauriInvoke<string | null>("load_iso_preview", { isoPath });
+}
+
 export async function saveExport(name: string, bytes: Uint8Array): Promise<string | null> {
   return tauriInvoke<string | null>("save_export", bytes, { "x-file-name": encodeURIComponent(name) });
 }
