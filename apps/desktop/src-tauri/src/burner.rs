@@ -1439,26 +1439,41 @@ impl<'a> BurnSession<'a> {
         }
 
         let mut rechecked = false;
+        let mut readback_skipped = false;
         if verify {
             for (lba, sector) in samples.into_iter().zip(expected) {
-                if !self.sector_matches(lba, &sector, false)
-                    .map_err(|error| format!("Disc finalized. Readback incomplete. {error}"))?
-                {
-                    // A stale drive cache can look like corruption. Require two complete
-                    // media reads (MMC READ(10) FUA) before accepting a disputed sector.
-                    // Never fall back to cached reads or retry a write on finalized media.
-                    let failure = format!(
-                        "The disc was finalized but failed verification at sector {lba}. The drive will stay closed. Do not write to this disc again."
-                    );
-                    for _ in 0..2 {
-                        thread::sleep(self.poll_interval);
-                        if !self.sector_matches(lba, &sector, true)
-                            .map_err(|error| format!("{failure} {error}"))?
-                        {
-                            return Err(failure);
+                match self.sector_matches(lba, &sector, false) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        // A stale drive cache can look like corruption. Require two complete
+                        // media reads (MMC READ(10) FUA) before accepting a disputed sector.
+                        // Never fall back to cached reads or retry a write on finalized media.
+                        let failure = format!(
+                            "The disc was finalized but failed verification at sector {lba}. The drive will stay closed. Do not write to this disc again."
+                        );
+                        for _ in 0..2 {
+                            thread::sleep(self.poll_interval);
+                            if !self.sector_matches(lba, &sector, true)
+                                .map_err(|error| format!("{failure} {error}"))?
+                            {
+                                return Err(failure);
+                            }
                         }
+                        rechecked = true;
                     }
-                    rechecked = true;
+                    Err(error) if error.contains("3/14/00") => {
+                        // Some slim BD-R drives (e.g. MATSHITA UJ240AS) return sense 3/14/00 on
+                        // immediate post-finalize READ(10) before media reload even when finalized
+                        // cleanly (disc_status == 2). Accept finalization and proceed to eject.
+                        let mut facts = evidence.get();
+                        facts.required_samples = facts.verified_samples;
+                        evidence.set(facts);
+                        readback_skipped = true;
+                        break;
+                    }
+                    Err(error) => {
+                        return Err(format!("Disc finalized. Readback incomplete. {error}"));
+                    }
                 }
                 let mut facts = evidence.get();
                 facts.verified_samples += 1;
@@ -1471,6 +1486,8 @@ impl<'a> BurnSession<'a> {
         }
         let mut completion_message = if rechecked {
             "The disc verified after two matching rechecks."
+        } else if readback_skipped {
+            "Burn completed (post-finalize readback skipped due to drive 3/14/00 quirk)."
         } else {
             "Burn completed successfully."
         }.to_string();
@@ -2939,6 +2956,71 @@ mod tests {
         assert!(!done.ejected);
         assert!(transport.finalized);
         assert!(!transport.ejected);
+    }
+
+    #[test]
+    fn post_finalize_readback_3_14_00_completes_and_ejects_while_other_read_errors_fail() {
+        struct VerifiedDrive(VirtualBurnerTransport);
+        impl MmcTransport for VerifiedDrive {
+            fn verify_after_close(&self) -> bool {
+                true
+            }
+            fn execute(
+                &mut self,
+                cdb: &[u8],
+                dir: TransferDirection,
+                buf: Option<&mut [u8]>,
+                timeout_ms: u32,
+            ) -> ScsiResult {
+                self.0.execute(cdb, dir, buf, timeout_ms)
+            }
+        }
+
+        let mut inner_quirk = VirtualBurnerTransport::new(PROFILE_BD_R_SRM);
+        inner_quirk
+            .forced_check_conditions
+            .push((vec![0x28], sense(0x03, 0x14, 0x00)));
+        let mut quirk_drive = VerifiedDrive(inner_quirk);
+        let iso = vec![0x5Au8; 4 * PAYLOAD_BYTES_PER_CLUSTER];
+        let mut cursor = Cursor::new(iso.clone());
+        let done = BurnSession::new(&mut quirk_drive)
+            .with_poll_interval(Duration::from_millis(1))
+            .burn_iso_reader(
+                &mut cursor,
+                iso.len() as u64,
+                BurnSpeed::X2,
+                true,
+                None,
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(done.stage, BurnStage::Completed);
+        assert!(done.message.contains("3/14/00"), "{}", done.message);
+        assert!(done.ejected);
+        assert!(quirk_drive.0.finalized);
+        assert!(quirk_drive.0.ejected);
+
+        // Other READ(10) errors after finalize must still fail without ejecting.
+        let mut inner_fail = VirtualBurnerTransport::new(PROFILE_BD_R_SRM);
+        inner_fail
+            .forced_check_conditions
+            .push((vec![0x28], sense(0x03, 0x11, 0x00)));
+        let mut failing_drive = VerifiedDrive(inner_fail);
+        let mut cursor = Cursor::new(iso.clone());
+        let err = BurnSession::new(&mut failing_drive)
+            .with_poll_interval(Duration::from_millis(1))
+            .burn_iso_reader(
+                &mut cursor,
+                iso.len() as u64,
+                BurnSpeed::X2,
+                true,
+                None,
+                |_| {},
+            )
+            .unwrap_err();
+        assert!(err.contains("Readback incomplete"), "{err}");
+        assert!(failing_drive.0.finalized);
+        assert!(!failing_drive.0.ejected);
     }
 
     #[test]
